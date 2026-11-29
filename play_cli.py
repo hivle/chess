@@ -4,6 +4,7 @@
 import os
 from game import Board
 from ai import best_move, accepts_draw
+from review import review_moves, accuracy, summary, eval_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAVE_FILE = os.path.join(HERE, 'saved_game.pgn')
@@ -12,6 +13,7 @@ HELP = """Commands:
   undo      take back a move (in AI mode, your move and the AI's reply)
   redo      replay an undone move
   moves     show the game so far
+  review    grade every move so far (Best ... Blunder) and show accuracy
   resign    give up the game
   draw      offer a draw
   save      save the game as PGN (optionally: save myfile.pgn)
@@ -34,6 +36,29 @@ def gameOverReason(board: Board) -> str | None:
             return "Draw: neither side can checkmate."
         return "Stalemate - it's a draw."
     return None
+
+
+def printReview(board: Board):
+    """Grade every move of the game so far, like chess.com's Game Review."""
+    moves = [(s, e, p) for s, e, _, p in board.moveLog]
+    if not moves:
+        print("  No moves to review yet.")
+        return
+    print(f"  Reviewing {len(moves)} moves...")
+    reviews = review_moves(moves, on_progress=lambda done, total, r:
+                           print(f"\r  {done}/{total}", end='', flush=True))
+    print("\r" + " " * 20 + "\r", end='')
+    marks = {"Best": "", "Excellent": "!", "Good": "", "Inaccuracy": "?!", "Mistake": "?", "Blunder": "??"}
+    for r in reviews:
+        num = f"{r.ply // 2 + 1}." if r.white else f"{r.ply // 2 + 1}..."
+        better = "" if r.label == "Best" else f"   best was {r.bestSan}"
+        print(f"  {num:5} {r.san + marks[r.label]:9} {r.label:11} eval {eval_text(r.evalAfter):>6}{better}")
+    print()
+    print(f"  {'':12}{'White':>7}{'Black':>7}")
+    acc = [accuracy(reviews, side) for side in (True, False)]
+    print(f"  {'Accuracy':12}" + ''.join(f"{('-' if a is None else round(a)):>7}" for a in acc))
+    for label, (w, b) in summary(reviews).items():
+        print(f"  {label:12}{w:>7}{b:>7}")
 
 
 def main():
@@ -92,6 +117,8 @@ def main():
             print(HELP)
         elif cmd == "moves":
             print("  " + (board.moveText() or "No moves yet."))
+        elif cmd == "review":
+            printReview(board)
         elif cmd == "undo":
             # In AI mode, undo the AI's reply too so it's your turn again
             if not board.back():

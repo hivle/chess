@@ -164,21 +164,20 @@ def test_promotion_picker(g):
 
 
 def _game_over_button(g, label):
-    """Centre of a button on the game-over screen, found by colour-free maths
-    mirroring drawGameOver's layout."""
+    """Centre of a button on the game-over screen, mirroring drawGameOver's layout."""
     frames(g)
+    names = ("Review", "Menu", "Exit")
     cx, cy = g.ox + g.size // 2, g.oy + g.size // 2
-    y = cy + 4 + g.small.get_height()  # headline detail line
+    y = cy + 4 + g.small.get_height()  # below the detail line
     padX, padY, gap = g.square // 4, g.square // 8, g.square // 4
-    labels = [g.medium.render(l, True, (0, 0, 0)) for l in ("Menu", "Exit")]
-    widths = [s.get_width() + padX * 2 for s in labels]
-    h = labels[0].get_height() + padY * 2
-    x = cx - (sum(widths) + gap) // 2
+    widths = [g.medium.render(n, True, (0, 0, 0)).get_width() + padX * 2 for n in names]
+    h = g.medium.get_height() + padY * 2
+    x = cx - (sum(widths) + gap * (len(names) - 1)) // 2
     y += g.square // 3
-    if label == "Exit":
-        x += widths[0] + gap
-        return x + widths[1] // 2, y + h // 2
-    return x + widths[0] // 2, y + h // 2
+    for n, w in zip(names, widths):
+        if n == label:
+            return x + w // 2, y + h // 2
+        x += w + gap
 
 
 def test_menu_button_after_resign(g):
@@ -191,3 +190,69 @@ def test_exit_button_after_resign(g):
     g.resign(); g.resign()
     click(g, *_game_over_button(g, "Exit"))
     assert not g.running
+
+
+def _wait_review(g, timeout=20):
+    import time
+    t0 = time.time()
+    while len(g.reviewResults) < len(g.reviewMoves) and time.time() - t0 < timeout:
+        time.sleep(0.02)
+    frames(g)
+
+
+def test_review_button_after_game(g):
+    for s, e in [('f2', 'f3'), ('e7', 'e5'), ('g2', 'g4'), ('d8', 'h4')]:  # fool's mate
+        g.new.move(s, e)
+    frames(g)
+    assert g.gameEnded
+    click(g, *_game_over_button(g, "Review"))
+    assert g.reviewing and g.reviewIndex == 0
+    _wait_review(g)
+    labels = [r.label for r in g.reviewResults]
+    assert len(labels) == 4
+    assert labels[2] == "Blunder"  # 2. g4?? allows mate
+    assert labels[3] == "Best"     # 2...Qh4#
+
+
+def test_review_navigation(g):
+    for s, e in [('e2', 'e4'), ('e7', 'e5'), ('g1', 'f3'), ('b8', 'c6')]:
+        g.new.move(s, e)
+    g.reviewCurrent()
+    from pygame import event, KEYDOWN, K_RIGHT, K_LEFT, K_END, K_HOME
+    for key, expected in [(K_RIGHT, 1), (K_RIGHT, 2), (K_LEFT, 1), (K_END, 4), (K_HOME, 0)]:
+        event.post(event.Event(KEYDOWN, key=key))
+        frames(g)
+        assert g.reviewIndex == expected
+
+
+def test_review_autoplay(g):
+    for s, e in [('e2', 'e4'), ('e7', 'e5'), ('g1', 'f3')]:
+        g.new.move(s, e)
+    g.reviewCurrent()
+    g.reviewTogglePlay()
+    frames(g, 3, 1000)  # three simulated seconds
+    assert g.reviewIndex == 3 and not g.reviewPlaying
+
+
+def test_review_board_is_view_only(g):
+    g.new.move('e2', 'e4')
+    g.reviewCurrent()
+    click_square(g, 'e2')
+    click_square(g, 'e3')
+    assert g.reviewIndex == 0 and g.new.name('e2') == 'P'
+
+
+def test_review_saved_game_from_menu(g):
+    for s, e in [('e2', 'e4'), ('e7', 'e5')]:
+        g.new.move(s, e)
+    g.save()
+    g.goToMenu()
+    g.reviewSaved()
+    assert g.reviewing and g.reviewMoves == [('e2', 'e4', 'Q'), ('e7', 'e5', 'Q')]
+
+
+def test_leaving_review_stops_it(g):
+    g.new.move('e2', 'e4')
+    g.reviewCurrent()
+    g.goToMenu()
+    assert not g.reviewing and g.m
