@@ -1,70 +1,75 @@
-#ifndef _CHESS_H_
-#define _CHESS_H_
+#ifndef CHESS_H
+#define CHESS_H
 
-#include "posn.h"
 #include <array>
-#include <vector>
+#include <optional>
 #include <string>
+#include <vector>
+#include "posn.h"
 
-using BoardArray = std::array<std::array<char, 8>, 8>;
+enum class Color { White, Black };
+inline Color opponent(Color c) { return c == Color::White ? Color::Black : Color::White; }
 
 enum class GameResult { InProgress, WhiteWins, BlackWins, Draw };
 
-class State {
-public:
-    State();
-    bool operator==(const State&) const;
-    bool whiteTurn;
-    bool whiteCastle, blackCastle;
-    bool whiteCastleLong, blackCastleLong;
-    int repeatedMoves;
+// Pieces are letters: uppercase = White, lowercase = Black (K Q R B N P). ' ' = empty square.
+using BoardArray = std::array<std::array<char, 8>, 8>;
+
+// Everything that defines a position. Board keeps one of these per move for undo and repetition.
+struct State {
     BoardArray board;
+    Color toMove = Color::White;
+    bool whiteKingside = true, whiteQueenside = true;   // castling rights
+    bool blackKingside = true, blackQueenside = true;
+    std::optional<posn> enPassant;  // square a pawn may capture onto en passant, if any
+    int halfmoveClock = 0;          // half-moves since the last capture or pawn move (50-move rule)
+    int fullmove = 1;               // move number, increases after Black moves
+
+    State();  // standard starting position
+    // Same position for repetition purposes (ignores the two move counters)
+    bool samePosition(const State& other) const;
 };
 
 class Board {
 public:
-    Board();
+    Board();  // standard starting position
 
-    // Query
-    bool getTurn() const;
-    char pieceAt(int row, int col) const;
-    GameResult result() const;
-    bool inCheck(bool white) const;
-    posn locateKing(bool white) const;
+    // Set up a position from FEN, e.g. "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1".
+    // Returns false (and leaves the board unchanged) if the text is not a valid position.
+    bool loadFEN(const std::string& fen);
+    std::string toFEN() const;
 
-    // Returns all legal target squares for a piece at 'from'
-    // If 'captures' is provided, targets that capture are put there separately
-    void legalMoves(posn from, std::vector<posn>& free, std::vector<posn>& attack) const;
+    Color sideToMove() const { return state.toMove; }
+    char pieceAt(int row, int col) const { return state.board[row][col]; }  // ' ' if empty
+    GameResult result() const { return gameResult; }
+    bool inCheck(Color side) const;
+    posn locateKing(Color side) const;
 
-    // Actions
-    bool move(posn from, posn to, char promotion = 'Q');
-    void updateBoard();
-    bool revert();
+    // Legal destinations for the piece on `from`, if it belongs to the side to move.
+    // quiet = moves to an empty square (including castling); captures = moves that take a piece.
+    void legalMoves(posn from, std::vector<posn>& quiet, std::vector<posn>& captures) const;
+
+    // Plays a legal move and updates result() (checkmate, stalemate, draws).
+    // promotion: 'q', 'r', 'b' or 'n' (either case); only used when a pawn reaches the last rank.
+    // Returns false and changes nothing if the move is illegal or the game is over.
+    bool move(posn from, posn to, char promotion = 'q');
+
+    bool revert();  // undo the last move; false if there is nothing to undo
+
+    // Counts every legal move sequence of the given length (each promotion choice counts separately).
+    // Used by the tests to check move generation against published totals.
+    long perft(int depth);
 
 private:
     State state;
-    std::vector<State> history;
-    GameResult gameResult;
+    std::vector<State> history;  // positions before each move, oldest first
+    GameResult gameResult = GameResult::InProgress;
 
-    char& getPos(posn p);
-    char getPos(posn p) const;
-    bool isWhite(posn p) const;
-    bool isBlack(posn p) const;
-    bool isEnemy(posn a, posn b) const;
-    bool isEmpty(posn p) const;
-    bool isEmpty(const std::string& s) const;
-    bool isDanger(bool white, posn loc) const;
-    void dangerSquares(bool white, std::vector<posn>& danger) const;
-    void movePiece(posn from, posn to, char promotion = 'Q');
-
-    void possibleMoves(posn loc, std::vector<posn>& free, std::vector<posn>& attack, bool castling) const;
-    void pawnHelper(posn loc, std::vector<posn>& free, std::vector<posn>& attack) const;
-    void rookHelper(posn loc, std::vector<posn>& attack) const;
-    void bishopHelper(posn loc, std::vector<posn>& attack) const;
-    void knightHelper(posn loc, std::vector<posn>& attack) const;
-    void queenHelper(posn loc, std::vector<posn>& attack) const;
-    void kingHelper(posn loc, std::vector<posn>& free, std::vector<posn>& attack, bool castling) const;
-    void lineHelper(posn loc, std::vector<posn>& attack, Direction dir) const;
+    void pseudoMoves(posn from, std::vector<posn>& out) const;  // ignores whether the king is left in check
+    void play(posn from, posn to, char promotion);              // apply a move and remember the old state
+    void updateResult();
+    bool hasLegalMove() const;
+    bool insufficientMaterial() const;
 };
 
 #endif

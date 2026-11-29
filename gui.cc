@@ -7,6 +7,7 @@
 #include <vector>
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include "chess.h"
 #include "posn.h"
 
@@ -41,6 +42,13 @@ static unsigned long makeColor(Display* dpy, int r, int g, int b) {
     c.flags = DoRed | DoGreen | DoBlue;
     XAllocColor(dpy, DefaultColormap(dpy, DefaultScreen(dpy)), &c);
     return c.pixel;
+}
+
+// Does piece letter `p` belong to the side whose turn it is?
+static bool ownPiece(const Board& game, char p) {
+    if (p == ' ') return false;
+    bool white = std::isupper(static_cast<unsigned char>(p)) != 0;
+    return white == (game.sideToMove() == Color::White);
 }
 
 static posn pixelToSquare(int x, int y) {
@@ -179,7 +187,7 @@ int main() {
     colors.btnBorder  = makeColor(dpy, 150, 150, 150);
 
     Board game;
-    posn selected(-1, -1);
+    std::optional<posn> selected;
     std::vector<posn> freeMoves, attackMoves;
     std::string statusMsg;
     bool needRedraw = true;
@@ -203,7 +211,7 @@ int main() {
                 if (key == XK_Escape) goto done;
                 if (key == XK_z || key == XK_u) {
                     game.revert();
-                    selected = posn(-1, -1);
+                    selected.reset();
                     freeMoves.clear();
                     attackMoves.clear();
                     statusMsg = "Move undone";
@@ -213,7 +221,7 @@ int main() {
 
             if (ev.type == ButtonPress) {
                 if (ev.xbutton.button == 3) { // Right click = deselect
-                    selected = posn(-1, -1);
+                    selected.reset();
                     freeMoves.clear();
                     attackMoves.clear();
                     statusMsg.clear();
@@ -224,22 +232,21 @@ int main() {
                 if (game.result() != GameResult::InProgress) continue;
 
                 posn clicked = pixelToSquare(ev.xbutton.x, ev.xbutton.y);
-                if (!clicked.onBoard) continue;
+                if (!clicked.valid()) continue;
 
-                if (selected.onBoard) {
+                if (selected) {
                     bool isFree = std::find(freeMoves.begin(), freeMoves.end(), clicked) != freeMoves.end();
                     bool isAtk = std::find(attackMoves.begin(), attackMoves.end(), clicked) != attackMoves.end();
 
                     if (isFree || isAtk) {
                         char promo = 'Q';
-                        char piece = game.pieceAt(selected.getRow(), selected.getCol());
+                        char piece = game.pieceAt(selected->getRow(), selected->getCol());
                         if ((piece == 'P' && clicked.getRow() == 0) ||
                             (piece == 'p' && clicked.getRow() == 7)) {
                             promo = promotionDialog(dpy, win, gc, bigFont, smallFont, colors);
                         }
-                        game.move(selected, clicked, promo);
-                        game.updateBoard();
-                        selected = posn(-1, -1);
+                        game.move(*selected, clicked, promo);
+                        selected.reset();
                         freeMoves.clear();
                         attackMoves.clear();
                         statusMsg.clear();
@@ -251,21 +258,20 @@ int main() {
                                 case GameResult::Draw: statusMsg = "Game drawn."; break;
                                 default: break;
                             }
-                        } else if (game.inCheck(game.getTurn())) {
+                        } else if (game.inCheck(game.sideToMove())) {
                             statusMsg = "Check!";
                         }
                     } else {
                         char p = game.pieceAt(clicked.getRow(), clicked.getCol());
-                        bool own = (game.getTurn() && std::isupper((unsigned char)p)) ||
-                                   (!game.getTurn() && std::islower((unsigned char)p));
-                        if (own && clicked != selected) {
+                        bool own = ownPiece(game, p);
+                        if (own && clicked != *selected) {
                             selected = clicked;
                             freeMoves.clear();
                             attackMoves.clear();
-                            game.legalMoves(selected, freeMoves, attackMoves);
+                            game.legalMoves(*selected, freeMoves, attackMoves);
                             statusMsg.clear();
                         } else {
-                            selected = posn(-1, -1);
+                            selected.reset();
                             freeMoves.clear();
                             attackMoves.clear();
                         }
@@ -273,13 +279,12 @@ int main() {
                 } else {
                     char p = game.pieceAt(clicked.getRow(), clicked.getCol());
                     if (p == ' ') continue;
-                    bool own = (game.getTurn() && std::isupper((unsigned char)p)) ||
-                               (!game.getTurn() && std::islower((unsigned char)p));
+                    bool own = ownPiece(game, p);
                     if (own) {
                         selected = clicked;
                         freeMoves.clear();
                         attackMoves.clear();
-                        game.legalMoves(selected, freeMoves, attackMoves);
+                        game.legalMoves(*selected, freeMoves, attackMoves);
                         statusMsg.clear();
                     }
                 }
@@ -296,8 +301,8 @@ int main() {
         // --- Render to buffer ---
         fillRect(dpy, buffer, gc, 0, 0, WIN_W, WIN_H, colors.bg);
 
-        posn kingPos = game.locateKing(game.getTurn());
-        bool isInCheck = game.inCheck(game.getTurn());
+        posn kingPos = game.locateKing(game.sideToMove());
+        bool isInCheck = game.inCheck(game.sideToMove());
 
         for (int r = 0; r < 8; r++) {
             for (int c = 0; c < 8; c++) {
@@ -315,7 +320,7 @@ int main() {
                     fillRect(dpy, buffer, gc, x, y, SQ, SQ, colors.checkSq);
 
                 // Selection highlight
-                if (selected.onBoard && sq == selected)
+                if (selected && sq == *selected)
                     fillRect(dpy, buffer, gc, x, y, SQ, SQ, colors.selSq);
 
                 // Legal move highlights
@@ -381,7 +386,7 @@ int main() {
         if (!statusMsg.empty())
             status = statusMsg;
         else if (game.result() == GameResult::InProgress)
-            status = game.getTurn() ? "White to move" : "Black to move";
+            status = game.sideToMove() == Color::White ? "White to move" : "Black to move";
 
         drawText(dpy, buffer, gc, smallFont, MARGIN, MARGIN + BOARD_PX + 30, status, colors.text);
 

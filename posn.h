@@ -1,9 +1,11 @@
-#ifndef _POSN_H_
-#define _POSN_H_
+#ifndef POSN_H
+#define POSN_H
 
+#include <iosfwd>
 #include <string>
-#include <iostream>
 
+// The 8 compass directions plus "stay". The order is chosen so that
+// row step = d / 3 - 1 and column step = d % 3 - 1.
 enum Direction {
     upleft,
     up,
@@ -16,23 +18,23 @@ enum Direction {
     downright
 };
 
+// A square on the board. Row 0 is rank 8 (the top, Black's side); column 0 is file a.
+// A posn can point off the board, e.g. after stepping past an edge: check valid().
 class posn {
     int row, col;
 public:
-    bool onBoard;
+    posn(int r, int c);
+    explicit posn(const std::string& square);  // "e2" -> row 6, col 4; throws std::invalid_argument
 
-    posn();
-    posn(int row, int col);
-    posn(const std::string& chessPos);
-    posn(const posn&) = default;
-    posn& operator=(const posn&) = default;
+    int getRow() const { return row; }
+    int getCol() const { return col; }
+    bool valid() const { return row >= 0 && row < 8 && col >= 0 && col < 8; }
 
-    int getRow() const;
-    int getCol() const;
-    bool operator==(const posn& other) const;
-    bool operator!=(const posn& other) const;
-    std::string name() const;
-    posn goDir(Direction d) const;
+    bool operator==(const posn& other) const { return row == other.row && col == other.col; }
+    bool operator!=(const posn& other) const { return !(*this == other); }
+
+    std::string name() const;      // "e2", or "??" if off the board
+    posn goDir(Direction d) const; // one step in a direction (may leave the board)
 
     friend std::ostream& operator<<(std::ostream&, const posn&);
 };

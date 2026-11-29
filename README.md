@@ -1,5 +1,7 @@
 # chess-cpp
 
+[![build](https://github.com/hivle/chess-cpp/actions/workflows/build.yml/badge.svg)](https://github.com/hivle/chess-cpp/actions/workflows/build.yml)
+
 A chess game written in C++ with a terminal CLI and a graphical interface (a native window on Windows, X11 on Linux).
 
 ## Dependencies
@@ -26,6 +28,7 @@ brew install gcc make
 make        # build both CLI and GUI
 make cli    # CLI only (no libX11 needed)
 make gui    # GUI only
+make test   # run the engine tests
 make clean  # remove build artifacts
 ```
 
@@ -42,6 +45,8 @@ make clean  # remove build artifacts
 | `e7e8q` | Move with pawn promotion (q/r/b/n) |
 | `e2` | Show legal moves for piece at e2 |
 | `z` / `back` / `undo` | Undo last move |
+| `fen` | Print the position as [FEN](https://en.wikipedia.org/wiki/Forsyth%E2%80%93Edwards_Notation) |
+| `fen <text>` | Set up a position from FEN |
 | `h` / `help` | Show help |
 | `q` / `exit` | Quit |
 
@@ -77,3 +82,26 @@ Click a piece to see its legal moves highlighted (green dots = free, red border 
 - Stalemate detection
 - Fifty-move draw rule
 - Threefold repetition draw rule
+- Insufficient material draw (e.g. king vs king, king and knight vs king)
+
+## Tests
+
+```bash
+make test
+```
+
+`tests.cc` plays known games (Fool's Mate, Scholar's Mate, Sam Loyd's stalemate, repetition draws),
+checks individual rules (castling, en passant, promotion, pins, FEN), and runs **perft**: it counts every
+possible sequence of legal moves from six standard positions and compares the totals with the published
+values (e.g. 4,865,609 sequences five moves deep from the start). A bug in any rule changes those numbers.
+
+Extra build options:
+
+```bash
+make WERROR=1                    # treat compiler warnings as errors
+make clean && make test SANITIZE=1   # Linux/macOS: also catch memory errors and undefined behavior
+```
+
+Every push to GitHub runs all of this automatically on Linux and Windows
+(see the **Actions** tab). The Windows run also produces ready-to-run `chess.exe` and
+`chess-gui.exe` files you can download from the run's summary page.

@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <string>
 #include <vector>
@@ -33,12 +34,12 @@ const int STATUS_H = 36;   // status bar height below the board
 
 // --- Game / UI state ---
 Board game;
-posn selected(-1, -1);
+std::optional<posn> selected;
 std::vector<posn> freeMoves, attackMoves;
-posn lastFrom(-1, -1), lastTo(-1, -1);
+std::optional<posn> lastFrom, lastTo;  // highlighted last move
 std::string statusMsg;
 bool promoting = false;    // promotion picker is open
-posn promoFrom(-1, -1), promoTo(-1, -1);
+posn promoFrom(0, 0), promoTo(0, 0);  // only used while promoting
 
 // Board geometry, recomputed from the window size on every paint / click
 struct Layout { int sq, left, top, margin; };
@@ -62,7 +63,7 @@ bool contains(const std::vector<posn>& v, posn p) {
 }
 
 void clearSelection() {
-    selected = posn(-1, -1);
+    selected.reset();
     freeMoves.clear();
     attackMoves.clear();
 }
@@ -70,7 +71,7 @@ void clearSelection() {
 bool ownPiece(char p) {
     if (p == ' ') return false;
     bool upper = std::isupper(static_cast<unsigned char>(p)) != 0;
-    return game.getTurn() ? upper : !upper;
+    return upper == (game.sideToMove() == Color::White);
 }
 
 void select(posn sq) {
@@ -80,14 +81,13 @@ void select(posn sq) {
 }
 
 void afterMove() {
-    game.updateBoard();
     clearSelection();
     statusMsg.clear();
     switch (game.result()) {
         case GameResult::WhiteWins: statusMsg = "Checkmate - White wins!"; break;
         case GameResult::BlackWins: statusMsg = "Checkmate - Black wins!"; break;
         case GameResult::Draw:      statusMsg = "Draw.";                  break;
-        default: if (game.inCheck(game.getTurn())) statusMsg = "Check!"; break;
+        default: if (game.inCheck(game.sideToMove())) statusMsg = "Check!"; break;
     }
 }
 
@@ -194,9 +194,9 @@ void paint(HWND hwnd, HDC target) {
     HFONT statusFont = makeFont(17, L"Segoe UI", FW_SEMIBOLD);
     HFONT hintFont = makeFont(13, L"Segoe UI");
 
-    bool inCheck = game.result() == GameResult::InProgress && game.inCheck(game.getTurn());
-    posn king = game.locateKing(game.getTurn());
-    bool whiteToMove = game.getTurn();
+    bool inCheck = game.result() == GameResult::InProgress && game.inCheck(game.sideToMove());
+    posn king = game.locateKing(game.sideToMove());
+    bool whiteToMove = game.sideToMove() == Color::White;
 
     for (int r = 0; r < 8; r++) {
         for (int c = 0; c < 8; c++) {
@@ -205,8 +205,8 @@ void paint(HWND hwnd, HDC target) {
             bool light = (r + c) % 2 == 0;
 
             COLORREF base = light ? LIGHT_SQ : DARK_SQ;
-            if (lastFrom.onBoard && (sq == lastFrom || sq == lastTo)) base = light ? LAST_LIGHT : LAST_DARK;
-            if (selected.onBoard && sq == selected) base = SELECTED;
+            if ((lastFrom && sq == *lastFrom) || (lastTo && sq == *lastTo)) base = light ? LAST_LIGHT : LAST_DARK;
+            if (selected && sq == *selected) base = SELECTED;
             if (inCheck && sq == king) base = CHECK_SQ;
             fill(dc, x, y, L.sq, L.sq, base);
 
@@ -302,16 +302,16 @@ void onLeftClick(HWND hwnd, int mx, int my) {
     posn clicked(r, c);
     char piece = game.pieceAt(r, c);
 
-    if (selected.onBoard && (contains(freeMoves, clicked) || contains(attackMoves, clicked))) {
-        char moving = game.pieceAt(selected.getRow(), selected.getCol());
+    if (selected && (contains(freeMoves, clicked) || contains(attackMoves, clicked))) {
+        char moving = game.pieceAt(selected->getRow(), selected->getCol());
         if ((moving == 'P' && r == 0) || (moving == 'p' && r == 7)) {
             promoting = true;  // ask which piece first
-            promoFrom = selected;
+            promoFrom = *selected;
             promoTo = clicked;
             return;
         }
-        doMove(selected, clicked, 'Q');
-    } else if (ownPiece(piece) && !(selected.onBoard && clicked == selected)) {
+        doMove(*selected, clicked, 'Q');
+    } else if (ownPiece(piece) && !(selected && clicked == *selected)) {
         select(clicked);
         statusMsg.clear();
     } else {
@@ -336,7 +336,8 @@ void onKey(HWND hwnd, WPARAM key) {
     } else if (key == 'Z' || key == 'U') {
         if (game.revert()) {
             clearSelection();
-            lastFrom = lastTo = posn(-1, -1);
+            lastFrom.reset();
+            lastTo.reset();
             statusMsg = "Move undone";
         }
     }
