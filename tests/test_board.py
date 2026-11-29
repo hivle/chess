@@ -228,6 +228,26 @@ class TestCastling:
         moves, _ = b.legal('e8')
         assert 'g8' in moves
 
+    def test_castle_revoked_when_rook_captured(self):
+        # Capturing the h1 rook must revoke kingside rights - otherwise the
+        # king could later "castle" and move() would conjure a phantom rook on f1
+        b = setup_board({
+            'e1': 'K', 'h1': 'R', 'e8': 'k',
+            'h8': 'r',  # black rook takes h1 rook
+        })
+        b.state["whiteTurn"] = False
+        b.move('h8', 'h1', False)
+        assert b.state["whiteCastle"] == False
+        moves, _ = b.legal('e1')
+        assert 'g1' not in moves
+
+    def test_no_castle_without_rook(self):
+        # Rights still True but no rook on h1 - castling must not be offered
+        b = setup_board({'e1': 'K', 'e8': 'k'})
+        moves, _ = b.legal('e1')
+        assert 'g1' not in moves
+        assert 'c1' not in moves
+
 
 class TestCheck:
     def test_in_check(self):
@@ -305,8 +325,14 @@ class TestStalemate:
 class TestDraw:
     def test_50_move_rule(self):
         b = Board()
-        b.state["repeatedMoves"] = 50
+        # 50 full moves = 100 half-moves without capture or pawn move
+        b.state["repeatedMoves"] = 100
         assert b.isDraw(True)
+
+    def test_50_move_rule_not_at_half(self):
+        b = Board()
+        b.state["repeatedMoves"] = 50  # only 25 full moves - not a draw yet
+        assert not b.isDraw(True)
 
     def test_threefold_repetition(self):
         # Move knights back and forth - need 3 occurrences of the same position
@@ -321,6 +347,32 @@ class TestDraw:
         # gameDraw is set when history.count >= 3 for a position, which happens
         # when a board state appears for the 3rd time during a move() call
         assert b.gameDraw
+
+    def test_threefold_detected_on_third_occurrence(self):
+        # Initial position occurs a 3rd time right after the 8th move
+        b = play_moves(['g1f3', 'g8f6', 'f3g1', 'f6g8'] * 2)
+        assert b.gameDraw
+
+    def test_threefold_flag_cleared_by_undo(self):
+        b = play_moves(['g1f3', 'g8f6', 'f3g1', 'f6g8'] * 2)
+        assert b.gameDraw
+        b.back()  # back to only 2 occurrences
+        assert not b.gameDraw
+
+    def test_repetition_requires_same_castling_rights(self):
+        # Kings walk out and back: the board looks like it did after 1.e4 e5,
+        # but castling rights are gone, so it is NOT the same position
+        b = play_moves(['e2e4', 'e7e5'] + ['e1e2', 'e8e7', 'e2e1', 'e7e8'] * 2)
+        assert not b.gameDraw
+        for m in ['e1e2', 'e8e7', 'e2e1', 'e7e8']:  # third time without rights
+            b.move(m[:2], m[2:])
+        assert b.gameDraw
+
+    def test_repetition_requires_same_side_to_move(self):
+        b = Board()
+        k1 = b.positionKey()
+        b.state["whiteTurn"] = False
+        assert b.positionKey() != k1
 
 
 class TestUndo:
@@ -614,3 +666,176 @@ class TestPerformance:
         per_iter = elapsed / iterations * 1000
         print(f"\n  play 6 moves + undo all x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/cycle)")
         assert elapsed < 10.0, f"undo too slow: {elapsed:.1f}s"
+
+
+class TestMoveValidation:
+    """move() must reject anything that isn't a legal move (the CLI relies on this)."""
+
+    def test_rejects_impossible_piece_move(self):
+        b = Board()
+        assert not b.move('e2', 'e5')  # pawn can't jump 3
+        assert b.name('e2') == 'P' and b.name('e5') == '0'
+
+    def test_rejects_opponents_piece(self):
+        b = Board()
+        assert not b.move('e7', 'e5')  # white to move
+
+    def test_rejects_empty_square(self):
+        b = Board()
+        assert not b.move('e4', 'e5')
+
+    def test_rejects_off_board_input(self):
+        b = Board()
+        assert not b.move('z9', 'z9')
+        assert not b.move('e2', 'e9')
+        assert not b.move('e', 'e4')
+
+    def test_rejects_leaving_king_in_check(self):
+        b = setup_board({'e1': 'K', 'e2': 'B', 'e8': 'r', 'a8': 'k'})
+        assert not b.move('e2', 'd3')  # bishop is pinned to the king
+
+    def test_rejected_move_leaves_no_history(self):
+        b = Board()
+        b.move('e2', 'e5')
+        assert b.history == [] and b.state["whiteTurn"]
+
+    def test_no_castle_from_non_home_square(self):
+        # Rights flags still set, rook two squares right - but king isn't on e1
+        b = setup_board({'e4': 'K', 'h4': 'R', 'e8': 'k'})
+        moves, _ = b.legal('e4')
+        assert 'g4' not in moves
+
+
+class TestCopy:
+    def test_copy_is_independent(self):
+        b = Board()
+        c = b.copy()
+        c.move('e2', 'e4')
+        assert b.name('e2') == 'P' and b.state["whiteTurn"]
+
+    def test_copy_skips_history(self):
+        b = play_moves(['e2e4', 'e7e5'])
+        assert b.copy().history == []
+
+
+class TestRedoAndMoveLog:
+    def test_redo_replays_undone_move(self):
+        b = play_moves(['e2e4', 'e7e5'])
+        b.back()
+        assert b.name('e5') == '0'
+        assert b.forward()
+        assert b.name('e5') == 'p' and b.state["whiteTurn"]
+
+    def test_redo_multiple_in_order(self):
+        b = play_moves(['e2e4', 'e7e5', 'g1f3'])
+        b.back(); b.back(); b.back()
+        assert b.forward() and b.forward() and b.forward()
+        assert b.name('f3') == 'N' and not b.forward()
+
+    def test_new_move_clears_redo(self):
+        b = play_moves(['e2e4', 'e7e5'])
+        b.back()
+        b.move('d7', 'd5')
+        assert not b.forward()
+
+    def test_redo_nothing(self):
+        assert not Board().forward()
+
+    def test_redo_restores_draw_flag(self):
+        b = play_moves(['g1f3', 'g8f6', 'f3g1', 'f6g8'] * 2)
+        b.back()
+        assert not b.gameDraw
+        b.forward()
+        assert b.gameDraw
+
+    def test_move_text(self):
+        b = play_moves(['e2e4', 'e7e5', 'g1f3'])
+        assert b.moveText() == '1. e2-e4 e7-e5 2. Ng1-f3'
+        b.back()
+        assert b.moveText() == '1. e2-e4 e7-e5'
+
+    def test_notation_capture_castle_promotion(self):
+        b = play_moves(['e2e4', 'd7d5', 'e4d5'])
+        assert b.moveLog[-1][2] == 'e4xd5'
+        c = Board()
+        c.setValue('f1', '0'); c.setValue('g1', '0')
+        assert c.notation('e1', 'g1') == 'O-O'
+        d = setup_board({'e1': 'K', 'e8': 'k', 'a7': 'P'})
+        assert d.notation('a7', 'a8') == 'a7-a8=Q'
+
+
+class TestInsufficientMaterial:
+    def test_king_vs_king(self):
+        assert setup_board({'e1': 'K', 'e8': 'k'}).isDraw(True)
+
+    def test_king_and_knight_vs_king(self):
+        assert setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N'}).isDraw(True)
+
+    def test_king_and_bishop_vs_king(self):
+        assert setup_board({'e1': 'K', 'e8': 'k', 'c8': 'b'}).isDraw(True)
+
+    def test_same_colour_bishops(self):
+        # c1 and f4 are both dark squares
+        assert setup_board({'e1': 'K', 'e8': 'k', 'c1': 'B', 'f4': 'b'}).isDraw(True)
+
+    def test_opposite_colour_bishops_can_mate(self):
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'c1': 'B', 'c8': 'b'}).insufficientMaterial()
+
+    def test_rook_or_pawn_is_enough(self):
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'a1': 'R'}).insufficientMaterial()
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'a2': 'P'}).insufficientMaterial()
+
+    def test_two_knights_not_auto_draw(self):
+        # can't force mate, but mate is possible - FIDE doesn't call it a dead draw
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N', 'g1': 'N'}).insufficientMaterial()
+
+
+class TestPromotionChoice:
+    def _board(self):
+        b = setup_board({'b7': 'P', 'e1': 'K', 'h8': 'k', 'g2': 'p'})
+        for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[k] = False
+        return b
+
+    def test_default_is_queen(self):
+        b = self._board()
+        assert b.move('b7', 'b8')
+        assert b.name('b8') == 'Q'
+
+    def test_underpromotion(self):
+        for piece in 'RBN':
+            b = self._board()
+            assert b.move('b7', 'b8', promotion=piece)
+            assert b.name('b8') == piece
+            assert b.moveLog[-1][2] == f'b7-b8={piece}'
+
+    def test_black_promotion_lowercase(self):
+        b = self._board()
+        b.state["whiteTurn"] = False
+        assert b.move('g2', 'g1', promotion='n')
+        assert b.name('g1') == 'n'
+
+    def test_is_promotion(self):
+        b = self._board()
+        assert b.isPromotion('b7', 'b8') and b.isPromotion('g2', 'g1')
+        assert not b.isPromotion('e1', 'e2')
+
+    def test_redo_keeps_chosen_piece(self):
+        b = self._board()
+        b.move('b7', 'b8', promotion='N')
+        b.back()
+        assert b.name('b7') == 'P'
+        b.forward()
+        assert b.name('b8') == 'N'
+
+    def test_bad_choice_falls_back_to_queen(self):
+        b = self._board()
+        b.move('b7', 'b8', promotion='K')  # can't promote to a king
+        assert b.name('b8') == 'Q'
+
+
+class TestBoardText:
+    def test_black_view_is_flipped(self):
+        lines = Board().boardText(whiteView=False).splitlines()
+        assert lines[1].startswith(' 1 | R | N | B | K | Q')   # rank 1 on top, h-file first
+        assert lines[-1].split() == list('hgfedcba')

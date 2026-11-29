@@ -19,11 +19,17 @@ python play.py
 python play_cli.py
 ```
 
+In the menu, click **Play as White** to switch to Black — the AI then plays White and moves first.
+
 ## Controls
 - **Left click** — select piece / move
+- **Promotion** — when a pawn reaches the last rank, pick a queen, knight, rook or bishop from the strip that drops down (click elsewhere to cancel)
 - **Right click** — deselect
-- **← arrow** — undo move
+- **← arrow** — undo move (in AI mode, undoes your move and the AI's reply)
+- **→ arrow** — redo move
 - **Q** — return to menu
+
+The window title shows the latest moves. In the terminal version, type moves like `e2e4` (add a letter to promote, e.g. `e7e8n` for a knight), or `undo`, `redo`, `moves` (show the game so far), `quit`.
 
 ## Run Tests
 ```

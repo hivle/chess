@@ -1,5 +1,3 @@
-from copy import deepcopy
-
 # Colour constants
 EMPTY = 0
 WHITE = 1
@@ -54,17 +52,65 @@ class Board:
             ['P','P','P','P','P','P','P','P'],
             ['R','N','B','Q','K','B','N','R']]
 
-        self.history = []
-        self.pastStates = []
+        self.recording = True  # False on look-ahead copies: skip undo/log bookkeeping
+        self.history = []      # board snapshots, for undo
+        self.pastStates = []   # state dicts, for undo
+        self.moveLog = []      # (start, end, notation, promotion) of every move played
+        self.redoStack = []    # (start, end, promotion) of undone moves, for redo
+        # Position keys for threefold repetition (board + turn + castling rights)
+        self.positions = [self.positionKey()]
+
+    def positionKey(self) -> str:
+        """Identify a position for repetition: two positions are the same only
+        if the pieces, side to move and castling rights all match. The
+        en passant ghost 'X' is ignored."""
+        s = self.state
+        cells = ''.join(cell for row in self.board for cell in row).replace('X', '0')
+        flags = ''.join('1' if s[k] else '0' for k in
+                        ("whiteTurn", "whiteCastle", "whiteCastleLong", "blackCastle", "blackCastleLong"))
+        return cells + flags
+
+    def isPromotion(self, start: str, end: str) -> bool:
+        """True if moving start->end takes a pawn to the last rank."""
+        piece = self.name(start)
+        return (piece == 'P' and end[1] == '8') or (piece == 'p' and end[1] == '1')
+
+    def notation(self, start: str, end: str, promotion: str = 'Q') -> str:
+        """Readable move text, e.g. 'e2-e4', 'Ng1xf3', 'O-O', 'e7-e8=N'."""
+        piece = self.name(start)
+        if piece in ('K', 'k') and abs(ord(end[0]) - ord(start[0])) == 2:
+            return 'O-O' if end[0] == 'g' else 'O-O-O'
+        isPawn = piece in ('P', 'p')
+        capture = self.colour(end) != EMPTY or (isPawn and self.name(end) == 'X')
+        text = ('' if isPawn else piece.upper()) + start + ('x' if capture else '-') + end
+        if isPawn and end[1] in ('1', '8'):
+            text += '=' + promotion.upper()
+        return text
+
+    def moveText(self) -> str:
+        """The game so far, e.g. '1. e2-e4 e7-e5 2. Ng1-f3'."""
+        parts = []
+        for i, (_, _, text, _) in enumerate(self.moveLog):
+            if i % 2 == 0:
+                parts.append(f"{i // 2 + 1}.")
+            parts.append(text)
+        return ' '.join(parts)
 
     def __str__(self) -> str:
+        return self.boardText(whiteView=True)
+
+    def boardText(self, whiteView: bool = True) -> str:
+        """Text picture of the board, from White's side or (whiteView=False) Black's."""
+        ranks = range(8, 0, -1) if whiteView else range(1, 9)
+        files = 'abcdefgh' if whiteView else 'hgfedcba'
         result = ""
-        for row in range(8, 0, -1):
-            result += f"   ---------------------------------\n {row} | "
-            for piece in self.board[8 - row]:
-                result += f"{' ' if piece == '0' else piece} | "
+        for rank in ranks:
+            row = self.board[8 - rank] if whiteView else self.board[8 - rank][::-1]
+            result += f"   ---------------------------------\n {rank} | "
+            for piece in row:
+                result += f"{' ' if piece in ('0', 'X') else piece} | "
             result += "\n"
-        result += "   ---------------------------------\n    a   b   c   d   e   f   g   h\n"
+        result += "   ---------------------------------\n    " + "   ".join(files) + "\n"
         return result
 
     def isEnemy(self, squareOne: str, squareTwo: str) -> bool:
@@ -104,21 +150,59 @@ class Board:
         x, y = self.listPos(target)
         self.board[x][y] = new
 
-    def move(self, start: str, end: str, test: bool = True) -> bool:
-        """Execute a move. If test=True, reject moves that leave own king in check."""
-        isWhite = self.colour(start) == WHITE
-        if test:
-            temp = deepcopy(self)
-            temp.move(start, end, False)
-            if temp.inCheck(isWhite):
-                return False
+    def copy(self) -> 'Board':
+        """Cheap copy for trying out moves. Skips undo history, which
+        look-ahead never needs and which grows every move."""
+        b = object.__new__(Board)
+        b._whitePieces = self._whitePieces
+        b._blackPieces = self._blackPieces
+        b.state = self.state.copy()
+        b.gameDraw = self.gameDraw
+        b.board = [row[:] for row in self.board]
+        b.recording = False
+        b.history = []
+        b.pastStates = []
+        b.moveLog = []
+        b.redoStack = []
+        b.positions = []
+        return b
 
-        # Save board state for undo
-        boardSnapshot = ''.join(cell for row in self.board for cell in row)
-        self.history.append(boardSnapshot)
-        self.pastStates.append(self.state.copy())
-        if self.history.count(boardSnapshot) >= 3:
-            self.gameDraw = True
+    @staticmethod
+    def onBoard(square: str) -> bool:
+        return len(square) == 2 and 'a' <= square[0] <= 'h' and '1' <= square[1] <= '8'
+
+    def isLegal(self, start: str, end: str) -> bool:
+        """True if start->end is a fully legal move for the side to move."""
+        if not (self.onBoard(start) and self.onBoard(end)):
+            return False
+        if self.colour(start) != (WHITE if self.state["whiteTurn"] else BLACK):
+            return False
+        empty, attacks = self.legal(start)
+        if end not in empty and end not in attacks:
+            return False
+        temp = self.copy()
+        temp.move(start, end, False)
+        return not temp.inCheck(self.state["whiteTurn"])
+
+    def move(self, start: str, end: str, test: bool = True, promotion: str = 'Q') -> bool:
+        """Execute a move. promotion is the piece a pawn becomes on the last rank
+        ('Q', 'R', 'B' or 'N'; queen by default).
+        If test=True, reject anything that isn't a legal move
+        (wrong side, impossible for the piece, or leaves own king in check).
+        test=False skips validation - for the AI and internal look-ahead,
+        which only feed it moves from legal()."""
+        if test and not self.isLegal(start, end):
+            return False
+        promotion = promotion.upper() if promotion.upper() in ('Q', 'R', 'B', 'N') else 'Q'
+        isWhite = self.colour(start) == WHITE
+
+        # Save board state for undo, and log the move (real games only - the
+        # AI's throwaway copies never undo, and this would slow the search)
+        if self.recording:
+            self.history.append(''.join(cell for row in self.board for cell in row))
+            self.pastStates.append(self.state.copy())
+            self.moveLog.append((start, end, self.notation(start, end, promotion), promotion))
+            self.redoStack.clear()  # a new move makes the undone moves unreachable
 
         self.state["repeatedMoves"] += 1
         if self.isEnemy(start, end):
@@ -165,20 +249,28 @@ class Board:
         self.setValue(start, '0')
         self.state["whiteTurn"] = not self.state["whiteTurn"]
 
-        # Auto-promote pawns to queen
+        # Promote a pawn that reached the last rank to the chosen piece
         for i in range(8):
-            if self.board[0][i] == 'P': self.board[0][i] = 'Q'
-            if self.board[7][i] == 'p': self.board[7][i] = 'q'
+            if self.board[0][i] == 'P': self.board[0][i] = promotion
+            if self.board[7][i] == 'p': self.board[7][i] = promotion.lower()
 
-        # Revoke castling rights when king or rook moves
-        if start in ('h1', 'e1'): self.state["whiteCastle"] = False
-        if start in ('a1', 'e1'): self.state["whiteCastleLong"] = False
-        if start in ('h8', 'e8'): self.state["blackCastle"] = False
-        if start in ('a8', 'e8'): self.state["blackCastleLong"] = False
+        # Revoke castling rights when king or rook moves, or a rook is captured
+        if start in ('h1', 'e1') or end == 'h1': self.state["whiteCastle"] = False
+        if start in ('a1', 'e1') or end == 'a1': self.state["whiteCastleLong"] = False
+        if start in ('h8', 'e8') or end == 'h8': self.state["blackCastle"] = False
+        if start in ('a8', 'e8') or end == 'a8': self.state["blackCastleLong"] = False
+
+        # Threefold repetition: the same position (incl. turn and castling) a 3rd time
+        if self.recording:
+            key = self.positionKey()
+            self.positions.append(key)
+            if self.positions.count(key) >= 3:
+                self.gameDraw = True
 
         return True
 
     def back(self) -> bool:
+        """Undo the last move. It can be replayed with forward()."""
         if not self.history:
             return False
         last = self.history.pop()
@@ -187,6 +279,23 @@ class Board:
             for j in range(8):
                 self.board[i][j] = last[i * 8 + j]
         self.state.update(lastState)
+        if self.moveLog:
+            start, end, _, promotion = self.moveLog.pop()
+            self.redoStack.append((start, end, promotion))
+        if len(self.positions) > 1:
+            self.positions.pop()
+        # Undoing past a repetition clears the draw
+        self.gameDraw = any(self.positions.count(p) >= 3 for p in set(self.positions))
+        return True
+
+    def forward(self) -> bool:
+        """Redo the last undone move."""
+        if not self.redoStack:
+            return False
+        start, end, promotion = self.redoStack.pop()
+        remaining = self.redoStack[:]
+        self.move(start, end, False, promotion)  # it was legal when first played
+        self.redoStack = remaining    # move() clears redo; keep the rest
         return True
 
     def look(self, target: str, direction: tuple[int, int]) -> str:
@@ -218,9 +327,24 @@ class Board:
             return False
         return not self._hasLegalMove(whiteToMove)
 
+    def insufficientMaterial(self) -> bool:
+        """True when neither side can possibly checkmate: K v K, K+N v K,
+        K+B v K, or only bishops that all stand on the same square colour."""
+        others = []  # (piece, square colour) for everything except kings
+        for r in range(8):
+            for c in range(8):
+                p = self.board[r][c]
+                if p not in ('0', 'X', 'K', 'k'):
+                    others.append((p.upper(), (r + c) % 2))
+        if len(others) <= 1:
+            return all(p in ('N', 'B') for p, _ in others)
+        return all(p == 'B' for p, _ in others) and len({sq for _, sq in others}) == 1
+
     def isDraw(self, whiteToMove: bool) -> bool:
-        if self.state["repeatedMoves"] >= 50: return True
+        # Fifty-move rule: 50 full moves = 100 half-moves without capture or pawn move
+        if self.state["repeatedMoves"] >= 100: return True
         if self.gameDraw: return True
+        if self.insufficientMaterial(): return True
         if self.inCheck(whiteToMove):
             return False
         return not self._hasLegalMove(whiteToMove)
@@ -233,7 +357,7 @@ class Board:
                 if self.colour(sq) == clr:
                     moves, attacks = self.legal(sq)
                     for target in moves + attacks:
-                        temp = deepcopy(self)
+                        temp = self.copy()
                         temp.move(sq, target, False)
                         if not temp.inCheck(whiteToMove):
                             return True
@@ -277,23 +401,26 @@ class Board:
                 elif self.isEnemy(sq, target):
                     attacks.append(sq)
 
-        # Castling (only on this king's turn)
-        if self.state["whiteTurn"] == isWhite:
+        # Castling (only on this king's turn, from its home square, with the rook still home)
+        if self.state["whiteTurn"] == isWhite and target == ('e1' if isWhite else 'e8'):
             danger = self.danger(isWhite)
+            rook = 'R' if isWhite else 'r'
             if target not in danger:
                 # Queenside
                 d1 = self.look(target, LEFT)
                 c1 = self.look(target, (-2, 0))
                 b1 = self.look(target, (-3, 0))
                 canLong = (isWhite and self.state["whiteCastleLong"]) or (not isWhite and self.state["blackCastleLong"])
-                if canLong and self.colour(d1) == EMPTY and self.colour(c1) == EMPTY and self.colour(b1) == EMPTY:
+                if canLong and self.name(self.look(target, (-4, 0))) == rook \
+                        and self.colour(d1) == EMPTY and self.colour(c1) == EMPTY and self.colour(b1) == EMPTY:
                     if d1 not in danger and c1 not in danger:
                         emptySquares.append(c1)
                 # Kingside
                 f1 = self.look(target, RIGHT)
                 g1 = self.look(target, (2, 0))
                 canShort = (isWhite and self.state["whiteCastle"]) or (not isWhite and self.state["blackCastle"])
-                if canShort and self.colour(f1) == EMPTY and self.colour(g1) == EMPTY:
+                if canShort and self.name(self.look(target, (3, 0))) == rook \
+                        and self.colour(f1) == EMPTY and self.colour(g1) == EMPTY:
                     if f1 not in danger and g1 not in danger:
                         emptySquares.append(g1)
 
@@ -337,19 +464,11 @@ class Board:
         """Return only truly legal moves (excludes moves that leave king in check)."""
         isWhite = self.colour(target) == WHITE
         emptySquares, attacks = self.legal(target)
-        filteredEmpty = []
-        filteredAttack = []
-        for sq in emptySquares:
-            temp = deepcopy(self)
+        def safe(sq):
+            temp = self.copy()
             temp.move(target, sq, False)
-            if not temp.inCheck(isWhite):
-                filteredEmpty.append(sq)
-        for sq in attacks:
-            temp = deepcopy(self)
-            temp.move(target, sq, False)
-            if not temp.inCheck(isWhite):
-                filteredAttack.append(sq)
-        return filteredEmpty, filteredAttack
+            return not temp.inCheck(isWhite)
+        return [sq for sq in emptySquares if safe(sq)], [sq for sq in attacks if safe(sq)]
 
     def isAttacked(self, side: bool, target: str) -> bool:
         """Return True if target square is attacked by the opponent of 'side'."""
