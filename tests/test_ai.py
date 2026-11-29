@@ -53,9 +53,10 @@ class TestEvaluation:
         assert score < -90000, f"Fool's mate should be huge negative, got {score}"
 
     def test_center_bonus(self):
-        b1 = setup_board({'e1': 'K', 'e8': 'k', 'a1': 'N'})
-        b2 = setup_board({'e1': 'K', 'e8': 'k', 'e4': 'N'})
-        assert evaluate(b2) > evaluate(b1), "Knight in center should score higher"
+        # (a rook, since K+N v K is a dead draw and scores 0 either way)
+        b1 = setup_board({'e1': 'K', 'e8': 'k', 'a1': 'R'})
+        b2 = setup_board({'e1': 'K', 'e8': 'k', 'e4': 'R'})
+        assert evaluate(b2) > evaluate(b1), "Rook in center should score higher"
 
 
 # ── Move Generation Tests ────────────────────────────────────────────────
@@ -224,3 +225,34 @@ class TestAIGameSimulation:
         elapsed = time.perf_counter() - start
         print(f"\n  AI vs AI 20 moves (depth=1): {elapsed:.2f}s")
         assert elapsed < 30.0, f"AI game too slow: {elapsed:.1f}s"
+
+
+class TestQuiescence:
+    def _defended_pawn(self):
+        b = setup_board({'e1': 'K', 'e8': 'k', 'd1': 'Q', 'd6': 'p', 'c7': 'p'})
+        for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[k] = False
+        return b
+
+    def test_easy_ai_wont_trade_queen_for_pawn(self):
+        # Qxd6 looks like +1 pawn at depth 1, but c7xd6 wins the queen back
+        for _ in range(5):
+            assert best_move(self._defended_pawn(), depth=1) != ('d1', 'd6')
+
+    def test_still_takes_undefended_piece(self):
+        b = setup_board({'e1': 'K', 'e8': 'k', 'd1': 'Q', 'd6': 'r'})
+        for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[k] = False
+        assert best_move(b, depth=1) == ('d1', 'd6')
+
+    def test_dead_draw_scores_zero(self):
+        from ai import _fast_evaluate
+        assert _fast_evaluate(setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N'})) == 0
+
+
+class TestVariety:
+    def test_random_ties_give_different_openings(self):
+        assert len({best_move(Board(), depth=2) for _ in range(12)}) > 1
+
+    def test_randomize_off_is_deterministic(self):
+        assert len({best_move(Board(), depth=2, randomize=False) for _ in range(4)}) == 1

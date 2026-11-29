@@ -5,6 +5,9 @@ from game import Board
 from ai import best_move
 from pygame import *
 
+# Find images/fonts next to this file, so the game starts from any folder
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 
 def load_images(path_to_directory):
     """Load piece images. Uses spritesheet.png if available, else individual files."""
@@ -52,7 +55,7 @@ class play:
         self.square = size // 8
         self.pieceSize = size // 10
         self.cent = (self.square - self.pieceSize) // 2
-        raw_images = load_images('style/pixle')
+        raw_images = load_images(os.path.join(HERE, 'style', 'pixle'))
         for key in raw_images:
             raw_images[key] = transform.scale(raw_images[key], (self.pieceSize, self.pieceSize))
         # Map board characters to their images
@@ -64,7 +67,7 @@ class play:
             'N': raw_images['knight'], 'n': raw_images['knight1'],
             'K': raw_images['king'],   'k': raw_images['king1'],
         }
-        self.text = font.Font('Fonts/ka1.ttf', self.square // 2)
+        self.text = font.Font(os.path.join(HERE, 'Fonts', 'ka1.ttf'), self.square // 2)
         self.screen = display.set_mode((size, size))
         self.gameOverText = None
 
@@ -75,6 +78,13 @@ class play:
         self.tempresult = []
         self.tempattack = []
         self.mbhold = False
+        self.promoPending = None  # (start, end) while the promotion picker is open
+
+        # Translucent overlays: last-move highlight, and dimming behind the picker
+        self.lastMoveTint = Surface((self.square, self.square), SRCALPHA)
+        self.lastMoveTint.fill((255, 215, 0, 90))
+        self.dim = Surface((self.size, self.size), SRCALPHA)
+        self.dim.fill((0, 0, 0, 120))
 
         # Background AI: each search is tagged with a token; undo/redo/new game
         # bump the token so a search started on an old position is ignored
@@ -183,10 +193,11 @@ class play:
                     x, y = 7 - x, 7 - y
                 draw.rect(self.screen, self.red, (y * self.square, x * self.square, self.square, self.square), self.square // 16)
 
-    def _menu_button(self, label, y, mx, my, clicked):
+    def _menu_button(self, label, y, mx, my, clicked,
+                     colour=(255, 255, 255), hoverColour=(230, 230, 230)):
         """Draw a centered menu button, return True if clicked."""
-        normal = self.text.render(label, True, (255, 255, 255))
-        hover = self.text.render(label, True, (230, 230, 230))
+        normal = self.text.render(label, True, colour)
+        hover = self.text.render(label, True, hoverColour)
         x = (self.size - normal.get_width()) // 2
         rect = Rect(x, y, normal.get_width() + 10, normal.get_height())
         is_hover = rect.collidepoint(mx, my)
@@ -201,10 +212,11 @@ class play:
         mx, my = mouse.get_pos()
         clicked = mouse.get_pressed()[0] and not self.mbhold
 
-        y0 = self.size // 2 - self.square // 2
+        y0 = self.size // 2 - self.square
         gap = self.square * 3 // 4
 
         options = [
+            ("Play as White" if self.side else "Play as Black", 'side'),  # click to switch
             ("2 Player", 0),
             ("AI Easy", 1),
             ("AI Medium", 2),
@@ -212,8 +224,12 @@ class play:
             ("Quit", -1),
         ]
         for i, (label, depth) in enumerate(options):
-            if self._menu_button(label, y0 + i * gap, mx, my, clicked):
-                if depth == -1:
+            # The colour setting is drawn in brown so it reads as a switch, not a mode
+            colours = ((84, 54, 36), (140, 95, 60)) if depth == 'side' else ()
+            if self._menu_button(label, y0 + i * gap, mx, my, clicked, *colours):
+                if depth == 'side':
+                    self.side = not self.side  # which colour you play (and see at the bottom)
+                elif depth == -1:
                     # Let the main loop shut down cleanly (pygame.quit() alone
                     # doesn't exit and crashes the next draw call)
                     event.post(event.Event(QUIT))
@@ -225,6 +241,7 @@ class play:
         self.mbhold = mouse.get_pressed()[0]
 
     def _clearSelection(self):
+        self.promoPending = None
         self.isSelected = False
         self.selected = (-1, -1)
         self.selectedSquare = ''
@@ -250,9 +267,46 @@ class play:
             pc, pr = 7 - pc, 7 - pr
         return self.new.chessPos(pr, pc), (mx // self.square * self.square, my // self.square * self.square)
 
+    PROMO_CHOICES = ['Q', 'N', 'R', 'B']
+
+    def _promoCells(self, vs):
+        """Screen cells of the promotion picker: a column of 4 squares starting
+        at the promotion square and running toward the middle of the board."""
+        start, end = self.promoPending
+        px, py = self._squarePixel(end, vs)
+        col, row = px // self.square, py // self.square
+        step = 1 if row < 4 else -1
+        white = self.new.colour(start) == 1
+        return [(col, row + i * step, p if white else p.lower())
+                for i, p in enumerate(self.PROMO_CHOICES)]
+
+    def _promotionPicker(self, vs, newClick):
+        """Draw the picker; on a click, promote to the chosen piece or cancel."""
+        cells = self._promoCells(vs)
+        self.screen.blit(self.dim, (0, 0))
+        mx, my = mouse.get_pos()
+        for col, row, piece in cells:
+            x, y = col * self.square, row * self.square
+            hover = (mx // self.square, my // self.square) == (col, row)
+            draw.rect(self.screen, (255, 255, 255) if hover else (225, 225, 225),
+                      (x, y, self.square, self.square), border_radius=self.square // 6)
+            self.screen.blit(self.pieceImages[piece], (x + self.cent, y + self.cent))
+        if newClick:
+            start, end = self.promoPending
+            for col, row, piece in cells:
+                if (mx // self.square, my // self.square) == (col, row):
+                    self.new.move(start, end, promotion=piece.upper())
+                    break
+            self._clearSelection()  # chose a piece, or clicked away to cancel
+
     def select(self, side: bool = True):
         vs = self._viewSide(side)
         mb = mouse.get_pressed()
+
+        if self.promoPending:
+            self._promotionPicker(vs, mb[0] and not self.mbhold)
+            self.mbhold = mb[0]
+            return
 
         if self.isSelected and not self._isCurrentPlayerPiece(self.selectedSquare):
             self._clearSelection()
@@ -262,6 +316,13 @@ class play:
 
             # Try to move selected piece to clicked square
             if self.isSelected and sq in self.tempresult + self.tempattack:
+                if self.new.isPromotion(self.selectedSquare, sq):
+                    # Pawn reached the last rank: let the player pick the piece
+                    start = self.selectedSquare
+                    self._clearSelection()
+                    self.promoPending = (start, sq)
+                    self.mbhold = True
+                    return
                 if self.new.move(self.selectedSquare, sq):
                     self._clearSelection()
                     self.mbhold = True
@@ -299,6 +360,10 @@ class play:
     def draw_board(self, side: bool = True):
         self.draw_base()
         vs = self._viewSide(side)
+        if self.new.moveLog:  # tint the from/to squares of the last move
+            start, end = self.new.moveLog[-1][:2]
+            for sq in (start, end):
+                self.screen.blit(self.lastMoveTint, self._squarePixel(sq, vs))
         for i, row in enumerate(self.new.board):
             for j, piece in enumerate(row):
                 if piece in self.pieceImages:
@@ -315,6 +380,7 @@ def main():
     clock = time.Clock()
     while run:
         clock.tick(60)  # cap at 60 FPS so the loop doesn't max out a CPU core
+        side = g1.side  # the colour picked in the menu
         for e in event.get():
             if e.type == QUIT:
                 run = False
@@ -344,7 +410,7 @@ def main():
             g1.draw_board(side)
             g1.markCheck(side)
             if not gameEnded:
-                # AI move: if it's the AI's turn (AI plays black when side=True)
+                # AI move: the AI plays whichever colour you didn't pick
                 if g1._isAITurn(side):
                     g1.updateAI(side)  # non-blocking: thinks in a background thread
                 else:

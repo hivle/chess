@@ -762,3 +762,80 @@ class TestRedoAndMoveLog:
         assert c.notation('e1', 'g1') == 'O-O'
         d = setup_board({'e1': 'K', 'e8': 'k', 'a7': 'P'})
         assert d.notation('a7', 'a8') == 'a7-a8=Q'
+
+
+class TestInsufficientMaterial:
+    def test_king_vs_king(self):
+        assert setup_board({'e1': 'K', 'e8': 'k'}).isDraw(True)
+
+    def test_king_and_knight_vs_king(self):
+        assert setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N'}).isDraw(True)
+
+    def test_king_and_bishop_vs_king(self):
+        assert setup_board({'e1': 'K', 'e8': 'k', 'c8': 'b'}).isDraw(True)
+
+    def test_same_colour_bishops(self):
+        # c1 and f4 are both dark squares
+        assert setup_board({'e1': 'K', 'e8': 'k', 'c1': 'B', 'f4': 'b'}).isDraw(True)
+
+    def test_opposite_colour_bishops_can_mate(self):
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'c1': 'B', 'c8': 'b'}).insufficientMaterial()
+
+    def test_rook_or_pawn_is_enough(self):
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'a1': 'R'}).insufficientMaterial()
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'a2': 'P'}).insufficientMaterial()
+
+    def test_two_knights_not_auto_draw(self):
+        # can't force mate, but mate is possible - FIDE doesn't call it a dead draw
+        assert not setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N', 'g1': 'N'}).insufficientMaterial()
+
+
+class TestPromotionChoice:
+    def _board(self):
+        b = setup_board({'b7': 'P', 'e1': 'K', 'h8': 'k', 'g2': 'p'})
+        for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[k] = False
+        return b
+
+    def test_default_is_queen(self):
+        b = self._board()
+        assert b.move('b7', 'b8')
+        assert b.name('b8') == 'Q'
+
+    def test_underpromotion(self):
+        for piece in 'RBN':
+            b = self._board()
+            assert b.move('b7', 'b8', promotion=piece)
+            assert b.name('b8') == piece
+            assert b.moveLog[-1][2] == f'b7-b8={piece}'
+
+    def test_black_promotion_lowercase(self):
+        b = self._board()
+        b.state["whiteTurn"] = False
+        assert b.move('g2', 'g1', promotion='n')
+        assert b.name('g1') == 'n'
+
+    def test_is_promotion(self):
+        b = self._board()
+        assert b.isPromotion('b7', 'b8') and b.isPromotion('g2', 'g1')
+        assert not b.isPromotion('e1', 'e2')
+
+    def test_redo_keeps_chosen_piece(self):
+        b = self._board()
+        b.move('b7', 'b8', promotion='N')
+        b.back()
+        assert b.name('b7') == 'P'
+        b.forward()
+        assert b.name('b8') == 'N'
+
+    def test_bad_choice_falls_back_to_queen(self):
+        b = self._board()
+        b.move('b7', 'b8', promotion='K')  # can't promote to a king
+        assert b.name('b8') == 'Q'
+
+
+class TestBoardText:
+    def test_black_view_is_flipped(self):
+        lines = Board().boardText(whiteView=False).splitlines()
+        assert lines[1].startswith(' 1 | R | N | B | K | Q')   # rank 1 on top, h-file first
+        assert lines[-1].split() == list('hgfedcba')
