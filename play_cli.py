@@ -5,9 +5,9 @@ import os
 from game import Board
 from ai import best_move, accepts_draw
 from review import review_moves, accuracy, summary, eval_text
+import savegames as sg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SAVE_FILE = os.path.join(HERE, 'saved_game.pgn')
 HELP = """Commands:
   e2e4      make a move (add a letter to promote, e.g. e7e8n; queen if left out)
   undo      take back a move (in AI mode, your move and the AI's reply)
@@ -16,8 +16,10 @@ HELP = """Commands:
   review    grade every move so far (Best ... Blunder) and show accuracy
   resign    give up the game
   draw      offer a draw
-  save      save the game as PGN (optionally: save myfile.pgn)
-  load      load a saved game  (optionally: load myfile.pgn)
+  save      save this game to your saved games (save myfile.pgn: export a copy)
+  saves     list your saved games with the date and time they were saved
+  load 3    continue saved game number 3 from the list (or: load myfile.pgn)
+  delete 3  delete saved game number 3
   help      show this list
   quit      leave"""
 
@@ -36,6 +38,15 @@ def gameOverReason(board: Board) -> str | None:
             return "Draw: neither side can checkmate."
         return "Stalemate - it's a draw."
     return None
+
+
+def printSaves(saves):
+    """Numbered list of saved games, newest first."""
+    if not saves:
+        print("  No saved games yet - type save during a game.")
+        return
+    for n, s in enumerate(saves, 1):
+        print(f"  {n:>2}. {s.saved:%d %b %Y %H:%M}   {s.describe():40}  {s.resultText()}")
 
 
 def printReview(board: Board):
@@ -76,6 +87,7 @@ def main():
         humanWhite = input("Play as (w)hite or (b)lack? [w]: ").strip().lower() != 'b'
 
     board = Board()
+    saveFile = None  # this game's file in the saved games, once saved
     ended = None  # set to (message, PGN result) when the game ends without mate on the board
 
     def names():
@@ -133,25 +145,56 @@ def main():
                 board.forward()  # replay the AI's reply too, if it was undone
             ended = None
         elif cmd == "save":
-            path = arg or SAVE_FILE
+            result = ended[1] if ended else None
             try:
-                with open(path, 'w') as f:
-                    f.write(board.toPGN(ended[1] if ended else None, *names()))
-                print(f"  Saved to {path}")
+                if arg:  # export a copy to a file of your choice
+                    with open(arg, 'w', encoding='utf-8') as f:
+                        f.write(board.toPGN(result, *names()))
+                    print(f"  Exported to {arg}")
+                else:
+                    saveFile = sg.save_game(HERE, board, saveFile, result, *names(),
+                                            mode=ai_depth, playerWhite=humanWhite)
+                    print("  Saved. Type saves to see your saved games.")
             except OSError as e:
                 print(f"  Couldn't save: {e.strerror}")
-        elif cmd == "load":
-            path = arg or SAVE_FILE
+        elif cmd == "saves":
+            printSaves(sg.list_saves(HERE))
+        elif cmd in ("load", "delete"):
+            saves = sg.list_saves(HERE)
+            if arg is None:
+                printSaves(saves)
+                print(f"  Type {cmd} and a number, e.g. {cmd} 1")
+                continue
+            if arg.isdigit():
+                n = int(arg)
+                if not 1 <= n <= len(saves):
+                    print(f"  There's no saved game {n}. Type saves to see the list.")
+                    continue
+                info = saves[n - 1]
+            elif cmd == "load" and os.path.exists(arg):
+                info = sg.read_info(arg)
+            else:
+                print(f"  Can't find {arg!r}.")
+                continue
+            if cmd == "delete":
+                if input(f"  Delete the game from {info.saved:%d %b %Y %H:%M}? (y/n): ").strip().lower() == 'y':
+                    sg.delete_save(info.path)
+                    if saveFile == info.path:
+                        saveFile = None
+                    print("  Deleted.")
+                continue
             try:
-                with open(path) as f:
-                    board = Board.fromPGN(f.read())
-                ended = None
-                result = board.loadedResult
-                if result in ('1-0', '0-1', '1/2-1/2') and board.result() == '*':
-                    ended = (f"Game over ({result}) - the saved game ended this way.", result)
-                print(f"  Loaded {path}: {board.moveText() or 'no moves'}")
+                board, info = sg.load_game(info.path)
             except (OSError, ValueError) as e:
                 print(f"  Couldn't load: {e}")
+                continue
+            ai_depth, humanWhite = info.mode, info.playerWhite
+            saveFile = info.path if info.path.startswith(sg.folder(HERE)) else None
+            ended = None
+            result = board.loadedResult
+            if result in ('1-0', '0-1', '1/2-1/2') and board.result() == '*':
+                ended = (f"Game over ({result}) - the saved game ended this way.", result)
+            print(f"  Loaded: {info.describe()} ({sg.MODES[ai_depth]})")
         elif over:
             print("  The game is over - undo, save, moves or quit.")
         elif cmd == "resign":
