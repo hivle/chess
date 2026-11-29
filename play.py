@@ -51,7 +51,7 @@ def formatTime(seconds: float) -> str:
 
 
 class play:
-    white, black, green, red = (230,196,146),(84,54,36),(0,153,76),(255,0,0)
+    white, black = (230,196,146),(84,54,36)
     barColour, barText, barDim = (52, 34, 22), (240, 225, 200), (150, 125, 100)
     PROMO_CHOICES = ['Q', 'N', 'R', 'B']
 
@@ -122,10 +122,31 @@ class play:
             self.pieceImages[letter.lower()] = scaled[name + '1']
         self.text = font.Font(self.fontPath, max(12, self.square // 2))
         self.small = font.Font(self.fontPath, max(10, self.bar * 9 // 20))
-        self.lastMoveTint = Surface((self.square, self.square), SRCALPHA)
-        self.lastMoveTint.fill((255, 215, 0, 90))
+        self.medium = font.Font(self.fontPath, max(12, self.square * 3 // 10))
+        self._makeHighlights()
         self.dim = Surface((self.size, self.size), SRCALPHA)
         self.dim.fill((0, 0, 0, 120))
+
+    def _makeHighlights(self):
+        """Chess.com-style square overlays, rebuilt whenever the board resizes."""
+        sq = self.square
+        centre = (sq // 2, sq // 2)
+        # Yellow tint for the last move's two squares and the selected piece
+        self.lastMoveTint = Surface((sq, sq), SRCALPHA)
+        self.lastMoveTint.fill((255, 255, 51, 105))
+        self.selectTint = self.lastMoveTint
+        # Squares the selected piece can move to turn green; captures turn red
+        self.moveTint = Surface((sq, sq), SRCALPHA)
+        self.moveTint.fill((90, 190, 60, 130))
+        self.captureTint = Surface((sq, sq), SRCALPHA)
+        self.captureTint.fill((225, 60, 45, 140))
+        # Check: red glow behind the king, strongest in the middle
+        self.checkGlow = Surface((sq, sq), SRCALPHA)
+        steps = max(8, sq // 3)
+        for i in range(steps):  # outer rings first, each smaller ring a bit redder
+            t = i / steps
+            draw.circle(self.checkGlow, (255 - int(60 * (1 - t)), 0, 0, int(230 * t)),
+                        centre, int(sq * 0.62 * (1 - t)) + 1)
 
     def resize(self, w: int, h: int):
         w, h = max(w, 320), max(h, 360)
@@ -494,23 +515,13 @@ class play:
             else:
                 self._clearSelection()
 
-        # Draw highlights
-        if self.isSelected:
-            draw.rect(self.screen, self.green, (*self._squarePixel(self.selectedSquare, vs),
-                                                self.square, self.square), self.square // 16)
-            for target in self.tempresult:
-                px, py = self._squarePixel(target, vs)
-                draw.circle(self.screen, self.green, (px + self.square // 2, py + self.square // 2), self.square // 7)
-            for target in self.tempattack:
-                px, py = self._squarePixel(target, vs)
-                draw.rect(self.screen, self.red, (px, py, self.square, self.square), self.square // 16)
 
     def markCheck(self, side: bool = True):
+        """Red glow behind a king in check (drawn before the pieces)."""
         vs = self._viewSide(side)
         for isWhite in (True, False):
             if self.new.inCheck(isWhite):
-                x, y = self._squarePixel(self.new.locateKing(isWhite), vs)
-                draw.rect(self.screen, self.red, (x, y, self.square, self.square), self.square // 16)
+                self.screen.blit(self.checkGlow, self._squarePixel(self.new.locateKing(isWhite), vs))
 
     def draw_base(self):
         self.screen.fill(self.barColour)  # background around the board when the window is wide
@@ -526,6 +537,13 @@ class play:
             start, end = self.new.moveLog[-1][:2]
             for sq in (start, end):
                 self.screen.blit(self.lastMoveTint, self._squarePixel(sq, vs))
+        if self.isSelected:  # selected piece yellow, moves green, captures red
+            self.screen.blit(self.selectTint, self._squarePixel(self.selectedSquare, vs))
+            for target in self.tempresult:
+                self.screen.blit(self.moveTint, self._squarePixel(target, vs))
+            for target in self.tempattack:
+                self.screen.blit(self.captureTint, self._squarePixel(target, vs))
+        self.markCheck(side)  # under the pieces, so the king sits on the glow
         for i, row in enumerate(self.new.board):
             for j, piece in enumerate(row):
                 if piece in self.pieceImages:
@@ -540,10 +558,48 @@ class play:
         headline, detail = self.gameOverText
         big = self.text.render(headline, True, (255, 255, 255))
         cx, cy = self.ox + self.size // 2, self.oy + self.size // 2
+        # Dark panel behind the text and buttons so they read clearly over pieces
+        panelW = min(self.size - self.square // 2, max(big.get_width(), self.square * 5) + self.square)
+        top = cy - big.get_height() - self.square // 3
+        bottom = cy + 4 + self.small.get_height() * 2 + self.medium.get_height() + self.square
+        panel = Surface((panelW, bottom - top), SRCALPHA)
+        draw.rect(panel, (25, 16, 10, 215), panel.get_rect(), border_radius=self.square // 5)
+        self.screen.blit(panel, (cx - panelW // 2, top))
         self.screen.blit(big, (cx - big.get_width() // 2, cy - big.get_height()))
+        y = cy + 4
         if detail:
             sub = self.small.render(detail, True, (235, 220, 200))
-            self.screen.blit(sub, (cx - sub.get_width() // 2, cy + 4))
+            self.screen.blit(sub, (cx - sub.get_width() // 2, y))
+            y += sub.get_height()
+
+        # Buttons: back to the menu, or quit the game
+        buttons = [("Menu", self.goToMenu), ("Exit", self.exit)]
+        padX, padY, gap = self.square // 4, self.square // 8, self.square // 4
+        labels = [self.medium.render(label, True, (240, 225, 200)) for label, _ in buttons]
+        widths = [s.get_width() + padX * 2 for s in labels]
+        h = labels[0].get_height() + padY * 2
+        x = cx - (sum(widths) + gap * (len(buttons) - 1)) // 2
+        y += self.square // 3
+        mx, my = mouse.get_pos()
+        for (label, action), surf, w in zip(buttons, labels, widths):
+            rect = Rect(x, y, w, h)
+            hover = rect.collidepoint(mx, my)
+            draw.rect(self.screen, (110, 78, 52) if hover else (72, 48, 32), rect, border_radius=6)
+            draw.rect(self.screen, (150, 110, 75), rect, 2, border_radius=6)
+            self.screen.blit(surf, (x + padX, y + padY))
+            if hover and self.click:
+                self.click = False
+                action()
+            x += w + gap
+        hint = self.small.render("or press left arrow to undo", True, (190, 170, 145))
+        self.screen.blit(hint, (cx - hint.get_width() // 2, y + h + self.square // 6))
+
+    def goToMenu(self):
+        self.m = True
+        self.cancelAI()
+
+    def exit(self):
+        self.running = False
 
     # ── Status bar ────────────────────────────────────────────────────────
 
@@ -647,8 +703,7 @@ class play:
             elif e.type == MOUSEBUTTONDOWN and e.button == 3:
                 self._clearSelection()
             elif e.type == KEYDOWN and e.key == K_q:
-                self.m = True
-                self.cancelAI()
+                self.goToMenu()
             elif e.type == KEYDOWN and not self.m:
                 if e.key == K_LEFT:
                     self.undo(side)
@@ -675,7 +730,6 @@ class play:
         else:
             self.tickClock(dt_ms)
             self.draw_board(side)
-            self.markCheck(side)
             if not self.gameEnded:
                 if self._isAITurn(side):
                     self.updateAI(side)  # non-blocking: thinks in a background thread
