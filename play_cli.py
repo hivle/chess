@@ -1,16 +1,45 @@
 #!/usr/bin/env python3
 """Play chess in the terminal — no pygame required."""
 
+import os
 from game import Board
-from ai import best_move
+from ai import best_move, accepts_draw
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SAVE_FILE = os.path.join(HERE, 'saved_game.pgn')
+HELP = """Commands:
+  e2e4      make a move (add a letter to promote, e.g. e7e8n; queen if left out)
+  undo      take back a move (in AI mode, your move and the AI's reply)
+  redo      replay an undone move
+  moves     show the game so far
+  resign    give up the game
+  draw      offer a draw
+  save      save the game as PGN (optionally: save myfile.pgn)
+  load      load a saved game  (optionally: load myfile.pgn)
+  help      show this list
+  quit      leave"""
+
+
+def gameOverReason(board: Board) -> str | None:
+    """Text describing how the game ended, or None if it's still going."""
+    toMove = board.state["whiteTurn"]
+    if board.isMate(toMove):
+        return f"Checkmate! {'Black' if toMove else 'White'} wins!"
+    if board.isDraw(toMove):
+        if board.state["repeatedMoves"] >= 100:
+            return "Draw by the fifty-move rule."
+        if board.gameDraw:
+            return "Draw by threefold repetition."
+        if board.insufficientMaterial():
+            return "Draw: neither side can checkmate."
+        return "Stalemate - it's a draw."
+    return None
 
 
 def main():
     print("=== Chess CLI ===")
-    print("Enter moves as: e2e4 (promote with a 5th letter, e.g. e7e8n; queen if left out)")
-    print("Commands: undo, redo, moves, quit\n")
+    print(HELP + "\n")
 
-    # Choose mode
     print("1) 2 Player")
     print("2) AI Easy")
     print("3) AI Medium")
@@ -22,62 +51,104 @@ def main():
         humanWhite = input("Play as (w)hite or (b)lack? [w]: ").strip().lower() != 'b'
 
     board = Board()
+    ended = None  # set to (message, PGN result) when the game ends without mate on the board
+
+    def names():
+        if ai_depth == 0:
+            return "White", "Black"
+        ai = f"Computer ({ {1: 'Easy', 2: 'Medium', 3: 'Hard'}[ai_depth] })"
+        return ("Player", ai) if humanWhite else (ai, "Player")
 
     while True:
         print(board.boardText(whiteView=humanWhite))
-        turn = "White" if board.state["whiteTurn"] else "Black"
+        toMove = board.state["whiteTurn"]
+        turn = "White" if toMove else "Black"
+        over = ended[0] if ended else gameOverReason(board)
 
-        if board.isMate(board.state["whiteTurn"]):
-            winner = "Black" if board.state["whiteTurn"] else "White"
-            print(f"Checkmate! {winner} wins!")
-            break
-        if board.isDraw(board.state["whiteTurn"]):
-            print("Draw!")
-            break
-
-        if board.inCheck(board.state["whiteTurn"]):
+        if over:
+            print(f"  {over}  (undo, save, moves or quit)")
+        elif board.inCheck(toMove):
             print(f"  {turn} is in check!")
 
         # AI turn
-        if ai_depth > 0 and board.state["whiteTurn"] != humanWhite:
+        if not over and ai_depth > 0 and toMove != humanWhite:
             print(f"  {turn} (AI) is thinking...")
             move = best_move(board, ai_depth)
             if move is None:
-                print("AI has no moves.")
-                break
+                continue  # no legal move: the game-over check above reports it
             print(f"  AI plays: {board.notation(move[0], move[1])}")
             board.move(move[0], move[1])
             continue
 
-        # Human turn
-        cmd = input(f"  {turn} move: ").strip().lower()
+        words = input(f"  {turn} > ").strip().split()
+        if not words:
+            continue
+        cmd, arg = words[0].lower(), (words[1] if len(words) > 1 else None)
+        ai_turn = lambda: ai_depth > 0 and board.state["whiteTurn"] != humanWhite
+
         if cmd == "quit":
             break
-        ai_turn = lambda: ai_depth > 0 and board.state["whiteTurn"] != humanWhite
-        if cmd == "undo":
+        elif cmd == "help":
+            print(HELP)
+        elif cmd == "moves":
+            print("  " + (board.moveText() or "No moves yet."))
+        elif cmd == "undo":
             # In AI mode, undo the AI's reply too so it's your turn again
             if not board.back():
                 print("  Nothing to undo.")
             elif ai_turn():
                 board.back()
-            continue
-        if cmd == "redo":
+            ended = None
+        elif cmd == "redo":
             if not board.forward():
                 print("  Nothing to redo.")
             elif ai_turn():
                 board.forward()  # replay the AI's reply too, if it was undone
-            continue
-        if cmd == "moves":
-            print("  " + (board.moveText() or "No moves yet."))
-            continue
-        if len(cmd) not in (4, 5) or (len(cmd) == 5 and cmd[4] not in 'qrbn'):
-            print("  Invalid. Use format like e2e4 (or e7e8n to promote to a knight)")
-            continue
-
-        start, end = cmd[:2], cmd[2:4]
-        promotion = cmd[4] if len(cmd) == 5 else 'q'
-        if not board.move(start, end, promotion=promotion):
-            print("  Illegal move, try again.")
+            ended = None
+        elif cmd == "save":
+            path = arg or SAVE_FILE
+            try:
+                with open(path, 'w') as f:
+                    f.write(board.toPGN(ended[1] if ended else None, *names()))
+                print(f"  Saved to {path}")
+            except OSError as e:
+                print(f"  Couldn't save: {e.strerror}")
+        elif cmd == "load":
+            path = arg or SAVE_FILE
+            try:
+                with open(path) as f:
+                    board = Board.fromPGN(f.read())
+                ended = None
+                result = board.loadedResult
+                if result in ('1-0', '0-1', '1/2-1/2') and board.result() == '*':
+                    ended = (f"Game over ({result}) - the saved game ended this way.", result)
+                print(f"  Loaded {path}: {board.moveText() or 'no moves'}")
+            except (OSError, ValueError) as e:
+                print(f"  Couldn't load: {e}")
+        elif over:
+            print("  The game is over - undo, save, moves or quit.")
+        elif cmd == "resign":
+            if input("  Really resign? (y/n): ").strip().lower() == 'y':
+                loser = humanWhite if ai_depth > 0 else toMove
+                ended = (f"{'White' if loser else 'Black'} resigns. "
+                         f"{'Black' if loser else 'White'} wins!", '0-1' if loser else '1-0')
+        elif cmd == "draw":
+            if ai_depth == 0:
+                if input(f"  {'Black' if toMove else 'White'}, accept the draw? (y/n): ").strip().lower() == 'y':
+                    ended = ("Draw by agreement.", '1/2-1/2')
+                else:
+                    print("  Draw declined.")
+            elif accepts_draw(board, ai_is_white=not humanWhite):
+                ended = ("The AI accepts. Draw by agreement.", '1/2-1/2')
+            else:
+                print("  The AI declines the draw.")
+        else:
+            if len(cmd) not in (4, 5) or (len(cmd) == 5 and cmd[4] not in 'qrbn'):
+                print("  Invalid. Use a move like e2e4 (or e7e8n), or type help")
+                continue
+            promotion = cmd[4] if len(cmd) == 5 else 'q'
+            if not board.move(cmd[:2], cmd[2:4], promotion=promotion):
+                print("  Illegal move, try again.")
 
 
 if __name__ == "__main__":

@@ -53,10 +53,10 @@ class TestEvaluation:
         assert score < -90000, f"Fool's mate should be huge negative, got {score}"
 
     def test_center_bonus(self):
-        # (a rook, since K+N v K is a dead draw and scores 0 either way)
-        b1 = setup_board({'e1': 'K', 'e8': 'k', 'a1': 'R'})
-        b2 = setup_board({'e1': 'K', 'e8': 'k', 'e4': 'R'})
-        assert evaluate(b2) > evaluate(b1), "Rook in center should score higher"
+        # (plus a pawn, since K+N v K is a dead draw and scores 0 either way)
+        b1 = setup_board({'e1': 'K', 'e8': 'k', 'a1': 'N', 'h2': 'P'})
+        b2 = setup_board({'e1': 'K', 'e8': 'k', 'e4': 'N', 'h2': 'P'})
+        assert evaluate(b2) > evaluate(b1), "Knight in center should score higher"
 
 
 # ── Move Generation Tests ────────────────────────────────────────────────
@@ -256,3 +256,61 @@ class TestVariety:
 
     def test_randomize_off_is_deterministic(self):
         assert len({best_move(Board(), depth=2, randomize=False) for _ in range(4)}) == 1
+
+
+class TestDrawAwareness:
+    def _winning(self):
+        # White is a queen up; shuffling back to an old position would throw it away
+        b = setup_board({'g1': 'K', 'a8': 'k', 'd4': 'Q', 'h2': 'P'})
+        for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[k] = False
+        b.positions = [b.positionKey()]
+        return b
+
+    def test_winning_side_avoids_repetition(self):
+        b = self._winning()
+        start = b.positionKey()
+        for _ in range(6):
+            mv = best_move(b, depth=2)
+            b.move(*mv)
+            assert not b.gameDraw, f"AI walked into a repetition: {b.moveText()}"
+
+    def test_repeat_scores_as_draw(self):
+        from ai import minimax
+        b = self._winning()
+        b.move('d4', 'd5'); b.move('a8', 'b8')
+        seen = set(b.positions)
+        # Qd4 would recreate the position after White's first move... scored 0
+        b.move('d5', 'd4'); b.move('b8', 'a8')
+        assert b.positionKey() in seen
+
+    def test_fifty_move_limit_is_draw_for_search(self):
+        b = self._winning()
+        b.state["repeatedMoves"] = 99   # next quiet move ends the game as a draw
+        b.board[6][7] = '0'              # no pawn moves to reset the counter
+        score, _ = minimax(b, 1, float('-inf'), float('inf'), True, seen=set(b.positions))
+        assert score == 0  # every move hits the 50-move draw, captures aside
+
+
+class TestEvaluationTerms:
+    def test_initial_position_symmetric(self):
+        from ai import _fast_evaluate
+        assert _fast_evaluate(Board()) == 0
+
+    def test_doubled_pawns_penalised(self):
+        from ai import _fast_evaluate
+        good = setup_board({'e1': 'K', 'e8': 'k', 'd2': 'P', 'e2': 'P', 'd7': 'p', 'e7': 'p'})
+        bad = setup_board({'e1': 'K', 'e8': 'k', 'd2': 'P', 'd3': 'P', 'd7': 'p', 'e7': 'p'})
+        assert _fast_evaluate(bad) < _fast_evaluate(good)
+
+    def test_passed_pawn_rewarded(self):
+        from ai import _pawnStructure
+        # White pawn on a5 (row 3, col 0); an enemy pawn on b7 can still stop it
+        blocked = _pawnStructure([(3, 0)], [(1, 1)], True)
+        passed = _pawnStructure([(3, 0)], [(1, 5)], True)   # enemy pawn far away on f7
+        assert passed > blocked
+
+    def test_passed_pawn_bonus_grows_as_it_advances(self):
+        from ai import _pawnStructure
+        assert _pawnStructure([(1, 0)], [], True) > _pawnStructure([(4, 0)], [], True)
+        assert _pawnStructure([(6, 0)], [], False) > _pawnStructure([(3, 0)], [], False)

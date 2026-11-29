@@ -750,18 +750,18 @@ class TestRedoAndMoveLog:
 
     def test_move_text(self):
         b = play_moves(['e2e4', 'e7e5', 'g1f3'])
-        assert b.moveText() == '1. e2-e4 e7-e5 2. Ng1-f3'
+        assert b.moveText() == '1. e4 e5 2. Nf3'
         b.back()
-        assert b.moveText() == '1. e2-e4 e7-e5'
+        assert b.moveText() == '1. e4 e5'
 
     def test_notation_capture_castle_promotion(self):
         b = play_moves(['e2e4', 'd7d5', 'e4d5'])
-        assert b.moveLog[-1][2] == 'e4xd5'
+        assert b.moveLog[-1][2] == 'exd5'
         c = Board()
         c.setValue('f1', '0'); c.setValue('g1', '0')
         assert c.notation('e1', 'g1') == 'O-O'
         d = setup_board({'e1': 'K', 'e8': 'k', 'a7': 'P'})
-        assert d.notation('a7', 'a8') == 'a7-a8=Q'
+        assert d.notation('a7', 'a8') == 'a8=Q+'  # the new queen checks e8
 
 
 class TestInsufficientMaterial:
@@ -807,7 +807,7 @@ class TestPromotionChoice:
             b = self._board()
             assert b.move('b7', 'b8', promotion=piece)
             assert b.name('b8') == piece
-            assert b.moveLog[-1][2] == f'b7-b8={piece}'
+            assert b.moveLog[-1][2].startswith(f'b8={piece}')
 
     def test_black_promotion_lowercase(self):
         b = self._board()
@@ -839,3 +839,69 @@ class TestBoardText:
         lines = Board().boardText(whiteView=False).splitlines()
         assert lines[1].startswith(' 1 | R | N | B | K | Q')   # rank 1 on top, h-file first
         assert lines[-1].split() == list('hgfedcba')
+
+
+class TestNotationAndPGN:
+    def test_disambiguation_by_file(self):
+        b = play_moves(['g1f3', 'g8f6', 'b1c3', 'b8c6', 'c3e4', 'c6e5'])
+        # Both knights (f3 and e4) can reach g5... and d2? f3->d2? no. Use d4 target:
+        assert b.notation('f3', 'g5') == 'Nfg5'
+        assert b.notation('e4', 'g5') == 'Neg5'
+
+    def test_disambiguation_by_rank(self):
+        b = setup_board({'a1': 'R', 'a5': 'R', 'h1': 'K', 'h8': 'k'})
+        for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[k] = False
+        assert b.notation('a1', 'a3') == 'R1a3'
+
+    def test_check_and_mate_marks(self):
+        b = play_moves(['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'])
+        assert b.moveText().endswith('Qxf7#')
+        c = play_moves(['e2e4', 'f7f6', 'd1h5'])
+        assert c.moveText().endswith('Qh5+')
+
+    def test_pgn_round_trip(self):
+        b = play_moves(['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'e1g1'])
+        c = Board.fromPGN(b.toPGN())
+        assert c.board == b.board and c.moveText() == b.moveText()
+        assert '[Result "*"]' in b.toPGN()
+
+    def test_pgn_result(self):
+        b = play_moves(['f2f3', 'e7e5', 'g2g4', 'd8h4'])
+        assert b.toPGN().strip().endswith('Qh4# 0-1')
+        assert '[Result "1-0"]' in b.toPGN(result='1-0')  # e.g. after a resignation
+
+    def test_pgn_with_comments_and_variations(self):
+        text = """[Event "Test"]
+[White "A"]
+[Black "B"]
+
+1. e4 {best by test} e5 (1... c5 2. Nf3 (2. c3)) 2. Nf3 $1 Nc6 3. Bb5 a6 ; a comment
+4. Ba4 Nf6 5. 0-0 *"""
+        b = Board.fromPGN(text)
+        assert b.moveText() == '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O'
+
+    def test_pgn_promotion(self):
+        b = setup_board({'b7': 'P', 'e1': 'K', 'h8': 'k'})  # only reachable via fromPGN replay of real games
+        b.move('b7', 'b8', promotion='N')
+        assert b.moveLog[-1][2] == 'b8=N'
+
+    def test_pgn_rejects_illegal_move(self):
+        try:
+            Board.fromPGN("1. e4 e5 2. Ke3")
+        except ValueError as e:
+            assert 'Ke3' in str(e)
+        else:
+            raise AssertionError("illegal move was accepted")
+
+
+class TestEnPassantRepetition:
+    def test_ghost_ignored_when_no_capture_possible(self):
+        b = play_moves(['e2e4'])  # nothing can take on e3
+        c = b.copy(); c.setValue('e3', '0')
+        assert b.positionKey() == c.positionKey()
+
+    def test_ghost_counts_when_capture_possible(self):
+        b = play_moves(['e2e4', 'a7a6', 'e4e5', 'd7d5'])  # exd6 e.p. available
+        c = b.copy(); c.setValue('d6', '0')
+        assert b.positionKey() != c.positionKey()

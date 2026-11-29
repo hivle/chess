@@ -52,6 +52,7 @@ class Board:
             ['P','P','P','P','P','P','P','P'],
             ['R','N','B','Q','K','B','N','R']]
 
+        self.loadedResult = None  # the Result header of a game loaded from PGN
         self.recording = True  # False on look-ahead copies: skip undo/log bookkeeping
         self.history = []      # board snapshots, for undo
         self.pastStates = []   # state dicts, for undo
@@ -62,10 +63,19 @@ class Board:
 
     def positionKey(self) -> str:
         """Identify a position for repetition: two positions are the same only
-        if the pieces, side to move and castling rights all match. The
-        en passant ghost 'X' is ignored."""
+        if the pieces, side to move, castling rights and en passant rights all
+        match. The en passant ghost 'X' only counts when a pawn could actually
+        take it - otherwise it doesn't change what either side can do."""
         s = self.state
-        cells = ''.join(cell for row in self.board for cell in row).replace('X', '0')
+        cells = ''.join(cell for row in self.board for cell in row)
+        if 'X' in cells:
+            # White captures onto rank 6 (row 2) from rank 5; Black onto rank 3 (row 5)
+            row, pawnRow, pawn = (2, 3, 'P') if s["whiteTurn"] else (5, 4, 'p')
+            live = False
+            for c in range(8):
+                if self.board[row][c] == 'X':
+                    live = any(0 <= c + d < 8 and self.board[pawnRow][c + d] == pawn for d in (-1, 1))
+            cells = cells.replace('X', 'X' if live else '0')
         flags = ''.join('1' if s[k] else '0' for k in
                         ("whiteTurn", "whiteCastle", "whiteCastleLong", "blackCastle", "blackCastleLong"))
         return cells + flags
@@ -75,17 +85,104 @@ class Board:
         piece = self.name(start)
         return (piece == 'P' and end[1] == '8') or (piece == 'p' and end[1] == '1')
 
-    def notation(self, start: str, end: str, promotion: str = 'Q') -> str:
-        """Readable move text, e.g. 'e2-e4', 'Ng1xf3', 'O-O', 'e7-e8=N'."""
+    def notation(self, start: str, end: str, promotion: str = 'Q', suffix: bool = True) -> str:
+        """Standard algebraic notation (SAN) for a move about to be played, as in
+        PGN files: 'e4', 'Nf3', 'exd5', 'Nbd7', 'O-O', 'e8=N', 'Qh5+', 'Qf7#'.
+        suffix=False leaves off the '+'/'#' check marks (cheaper)."""
         piece = self.name(start)
-        if piece in ('K', 'k') and abs(ord(end[0]) - ord(start[0])) == 2:
-            return 'O-O' if end[0] == 'g' else 'O-O-O'
         isPawn = piece in ('P', 'p')
-        capture = self.colour(end) != EMPTY or (isPawn and self.name(end) == 'X')
-        text = ('' if isPawn else piece.upper()) + start + ('x' if capture else '-') + end
-        if isPawn and end[1] in ('1', '8'):
-            text += '=' + promotion.upper()
+        if piece in ('K', 'k') and abs(ord(end[0]) - ord(start[0])) == 2:
+            text = 'O-O' if end[0] == 'g' else 'O-O-O'
+        elif isPawn:
+            capture = self.colour(end) != EMPTY or self.name(end) == 'X'
+            text = (start[0] + 'x' if capture else '') + end
+            if end[1] in ('1', '8'):
+                text += '=' + promotion.upper()
+        else:
+            text = piece.upper()
+            # Another identical piece that could also go there? Then say which one.
+            rivals = [self.chessPos(r, c) for r in range(8) for c in range(8)
+                      if self.board[r][c] == piece and self.chessPos(r, c) != start]
+            rivals = [sq for sq in rivals if self.isLegal(sq, end)]
+            if rivals:
+                if all(sq[0] != start[0] for sq in rivals):
+                    text += start[0]
+                elif all(sq[1] != start[1] for sq in rivals):
+                    text += start[1]
+                else:
+                    text += start
+            text += ('x' if self.colour(end) != EMPTY else '') + end
+        if suffix:
+            temp = self.copy()
+            temp.move(start, end, False, promotion)
+            them = not (self.colour(start) == WHITE)
+            if temp.inCheck(them):
+                text += '+' if temp._hasLegalMove(them) else '#'
         return text
+
+    def legalMoves(self) -> list[tuple[str, str]]:
+        """Every legal (start, end) move for the side to move."""
+        clr = WHITE if self.state["whiteTurn"] else BLACK
+        moves = []
+        for r in range(8):
+            for c in range(8):
+                sq = self.chessPos(r, c)
+                if self.colour(sq) == clr:
+                    empty, attacks = self.legalFiltered(sq)
+                    moves += [(sq, t) for t in attacks + empty]
+        return moves
+
+    def result(self) -> str:
+        """PGN result: '1-0', '0-1', '1/2-1/2', or '*' if the game is still going."""
+        toMove = self.state["whiteTurn"]
+        if self.isMate(toMove):
+            return '0-1' if toMove else '1-0'
+        if self.isDraw(toMove):
+            return '1/2-1/2'
+        return '*'
+
+    def toPGN(self, result: str | None = None, white: str = "White", black: str = "Black") -> str:
+        """The game as a PGN file, which other chess programs can open.
+        result overrides the automatic result (e.g. after a resignation)."""
+        import datetime
+        result = result or self.result()
+        headers = [("Event", "Casual game"), ("Site", "Local"),
+                   ("Date", datetime.date.today().strftime("%Y.%m.%d")), ("Round", "-"),
+                   ("White", white), ("Black", black), ("Result", result)]
+        head = ''.join(f'[{k} "{v}"]\n' for k, v in headers)
+        return f"{head}\n{(self.moveText() + ' ' + result).strip()}\n"
+
+    @classmethod
+    def fromPGN(cls, text: str) -> 'Board':
+        """Load a game from PGN text, replaying every move through the normal
+        rules. Raises ValueError on a move that isn't legal. Only games from the
+        normal starting position are supported."""
+        import re
+        if re.search(r'\[\s*FEN\s', text):
+            raise ValueError("games from a custom start position (FEN) aren't supported")
+        body = re.sub(r'\[[^\]]*\]', ' ', text)          # headers
+        body = re.sub(r'\{[^}]*\}|;[^\n]*', ' ', body)     # comments
+        while re.search(r'\([^()]*\)', body):            # side variations, innermost first
+            body = re.sub(r'\([^()]*\)', ' ', body)
+        body = re.sub(r'\$\d+|\d+\.(\.\.)?', ' ', body)   # annotations, move numbers
+        board = cls()
+        m = re.search(r'\[\s*Result\s+"([^"]*)"\s*\]', text)
+        board.loadedResult = m.group(1) if m else None
+        for token in body.split():
+            if token in ('1-0', '0-1', '1/2-1/2', '*'):
+                break
+            want = token.rstrip('+#!?').replace('0-0-0', 'O-O-O').replace('0-0', 'O-O')
+            promo = 'Q'
+            m = re.search(r'=?([QRBN])$', want)
+            if m and re.match(r'^[a-h](x[a-h])?[18]', want):
+                promo, want = m.group(1), want[:m.start()] + '=' + m.group(1)
+            for start, end in board.legalMoves():
+                if board.notation(start, end, promo, suffix=False) == want:
+                    board.move(start, end, False, promo)
+                    break
+            else:
+                raise ValueError(f"illegal or unreadable move {token!r} after: {board.moveText() or 'start'}")
+        return board
 
     def moveText(self) -> str:
         """The game so far, e.g. '1. e2-e4 e7-e5 2. Ng1-f3'."""

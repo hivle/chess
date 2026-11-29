@@ -15,56 +15,161 @@ ABS_PIECE_VALUES = {
     'p': 100, 'n': 320, 'b': 330, 'r': 500, 'q': 900, 'k': 0,
 }
 
-# Bonus for pieces being in the center
-CENTER_SQUARES = {'d4', 'e4', 'd5', 'e5'}
-EXTENDED_CENTER = {'c3', 'd3', 'e3', 'f3', 'c4', 'f4', 'c5', 'f5', 'c6', 'd6', 'e6', 'f6'}
+# Piece-square tables: a bonus/penalty for each piece on each square, from
+# White's side (first row = rank 8). Black uses them mirrored. These are the
+# well-known "simplified evaluation function" tables by Tomasz Michniewski.
+PST = {
+    'P': [  0,  0,  0,  0,  0,  0,  0,  0,
+           50, 50, 50, 50, 50, 50, 50, 50,
+           10, 10, 20, 30, 30, 20, 10, 10,
+            5,  5, 10, 25, 25, 10,  5,  5,
+            0,  0,  0, 20, 20,  0,  0,  0,
+            5, -5,-10,  0,  0,-10, -5,  5,
+            5, 10, 10,-20,-20, 10, 10,  5,
+            0,  0,  0,  0,  0,  0,  0,  0],
+    'N': [-50,-40,-30,-30,-30,-30,-40,-50,
+          -40,-20,  0,  0,  0,  0,-20,-40,
+          -30,  0, 10, 15, 15, 10,  0,-30,
+          -30,  5, 15, 20, 20, 15,  5,-30,
+          -30,  0, 15, 20, 20, 15,  0,-30,
+          -30,  5, 10, 15, 15, 10,  5,-30,
+          -40,-20,  0,  5,  5,  0,-20,-40,
+          -50,-40,-30,-30,-30,-30,-40,-50],
+    'B': [-20,-10,-10,-10,-10,-10,-10,-20,
+          -10,  0,  0,  0,  0,  0,  0,-10,
+          -10,  0,  5, 10, 10,  5,  0,-10,
+          -10,  5,  5, 10, 10,  5,  5,-10,
+          -10,  0, 10, 10, 10, 10,  0,-10,
+          -10, 10, 10, 10, 10, 10, 10,-10,
+          -10,  5,  0,  0,  0,  0,  5,-10,
+          -20,-10,-10,-10,-10,-10,-10,-20],
+    'R': [  0,  0,  0,  0,  0,  0,  0,  0,
+            5, 10, 10, 10, 10, 10, 10,  5,
+           -5,  0,  0,  0,  0,  0,  0, -5,
+           -5,  0,  0,  0,  0,  0,  0, -5,
+           -5,  0,  0,  0,  0,  0,  0, -5,
+           -5,  0,  0,  0,  0,  0,  0, -5,
+           -5,  0,  0,  0,  0,  0,  0, -5,
+            0,  0,  0,  5,  5,  0,  0,  0],
+    'Q': [-20,-10,-10, -5, -5,-10,-10,-20,
+          -10,  0,  0,  0,  0,  0,  0,-10,
+          -10,  0,  5,  5,  5,  5,  0,-10,
+           -5,  0,  5,  5,  5,  5,  0, -5,
+            0,  0,  5,  5,  5,  5,  0, -5,
+          -10,  5,  5,  5,  5,  5,  0,-10,
+          -10,  0,  5,  0,  0,  0,  0,-10,
+          -20,-10,-10, -5, -5,-10,-10,-20],
+    # Middlegame king: stay castled behind pawns
+    'K': [-30,-40,-40,-50,-50,-40,-40,-30,
+          -30,-40,-40,-50,-50,-40,-40,-30,
+          -30,-40,-40,-50,-50,-40,-40,-30,
+          -30,-40,-40,-50,-50,-40,-40,-30,
+          -20,-30,-30,-40,-40,-30,-30,-20,
+          -10,-20,-20,-20,-20,-20,-20,-10,
+           20, 20,  0,  0,  0,  0, 20, 20,
+           20, 30, 10,  0,  0, 10, 30, 20],
+}
+# Endgame king: come to the centre and help
+KING_END = [-50,-40,-30,-20,-20,-30,-40,-50,
+            -30,-20,-10,  0,  0,-10,-20,-30,
+            -30,-10, 20, 30, 30, 20,-10,-30,
+            -30,-10, 30, 40, 40, 30,-10,-30,
+            -30,-10, 30, 40, 40, 30,-10,-30,
+            -30,-10, 20, 30, 30, 20,-10,-30,
+            -30,-30,  0,  0,  0,  0,-30,-30,
+            -50,-30,-30,-30,-30,-30,-30,-50]
+# Endgame once the pieces (not pawns/kings) left are worth this or less in total
+ENDGAME_MATERIAL = 2600
+DOUBLED_PAWN = -15      # per extra pawn on a file
+ISOLATED_PAWN = -12     # no friendly pawn on either neighbouring file
+PASSED_PAWN = [0, 5, 10, 20, 35, 60, 100, 0]   # by ranks advanced; no enemy pawn can stop it
+KING_SHIELD = 10        # own pawn right in front of the castled king (5 one rank further)
 
 
 def evaluate(board: Board) -> float:
-    """Evaluate the board position. Positive = white advantage, negative = black."""
+    """Evaluate the board position. Positive = white advantage, negative = black.
+    Includes mate/draw checks; the search uses the cheaper _fast_evaluate."""
     if board.isMate(True): return -99999
     if board.isMate(False): return 99999
     if board.isDraw(True) or board.isDraw(False): return 0
-
-    score = 0
-
-    for r in range(8):
-        for c in range(8):
-            piece = board.board[r][c]
-            score += PIECE_VALUES.get(piece, 0)
-
-            sq = board.chessPos(r, c)
-            if piece != '0' and piece != 'X':
-                # Small bonus for center control
-                if sq in CENTER_SQUARES:
-                    score += 10 if piece.isupper() else -10
-                elif sq in EXTENDED_CENTER:
-                    score += 5 if piece.isupper() else -5
-
-    return score
+    return _fast_evaluate(board)
 
 
 def _fast_evaluate(board: Board) -> float:
-    """Quick material + center score (no mate checks)."""
+    """Material, piece placement, pawn structure and king safety (no mate checks)."""
     score = 0
-    others = 0  # pieces other than kings, to spot dead draws cheaply
+    others = 0          # pieces other than kings, to spot dead draws cheaply
+    pieceMaterial = 0   # non-pawn, non-king material, to tell middlegame from endgame
+    wPawns, bPawns = [], []
+    wKing = bKing = None
+    grid = board.board
     for r in range(8):
-        row = board.board[r]
+        row = grid[r]
         for c in range(8):
             piece = row[c]
             if piece == '0' or piece == 'X':
                 continue
-            if piece not in ('K', 'k'):
-                others += 1
-            score += PIECE_VALUES[piece]
-            # Center bonus by index: rows/cols 3-4 = d4/e4/d5/e5, 2-5 = extended ring
-            if 3 <= r <= 4 and 3 <= c <= 4:
-                score += 10 if piece.isupper() else -10
-            elif 2 <= r <= 5 and 2 <= c <= 5:
-                score += 5 if piece.isupper() else -5
+            if piece == 'K':
+                wKing = (r, c); continue
+            if piece == 'k':
+                bKing = (r, c); continue
+            others += 1
+            white = piece.isupper()
+            kind = piece.upper()
+            # Tables are from White's side; Black reads the mirrored square
+            place = PST[kind][r * 8 + c] if white else PST[kind][(7 - r) * 8 + c]
+            score += PIECE_VALUES[piece] + (place if white else -place)
+            if kind == 'P':
+                (wPawns if white else bPawns).append((r, c))
+            else:
+                pieceMaterial += ABS_PIECE_VALUES[piece]
+
     # Neither side can mate (e.g. K+N v K): it's a draw whatever the material says
     if others <= 2 and board.insufficientMaterial():
         return 0
+
+    endgame = pieceMaterial <= ENDGAME_MATERIAL
+    kingTable = KING_END if endgame else PST['K']
+    if wKing:
+        score += kingTable[wKing[0] * 8 + wKing[1]]
+    if bKing:
+        score -= kingTable[(7 - bKing[0]) * 8 + bKing[1]]
+
+    score += _pawnStructure(wPawns, bPawns, True) - _pawnStructure(bPawns, wPawns, False)
+
+    # Pawn shield in front of a king still on its back rank (middlegame only)
+    if not endgame:
+        if wKing and wKing[0] == 7:
+            score += _shield(grid, wKing[1], 6, 5, 'P')
+        if bKing and bKing[0] == 0:
+            score -= _shield(grid, bKing[1], 1, 2, 'p')
+    return score
+
+
+def _pawnStructure(own, enemy, white) -> int:
+    """Doubled/isolated penalties and passed pawn bonuses for one side."""
+    files = [0] * 8
+    for _, c in own:
+        files[c] += 1
+    score = sum(DOUBLED_PAWN * (n - 1) for n in files if n > 1)
+    for r, c in own:
+        if not ((c > 0 and files[c - 1]) or (c < 7 and files[c + 1])):
+            score += ISOLATED_PAWN
+        # Passed: no enemy pawn ahead on this or a neighbouring file
+        ahead = (lambda er: er < r) if white else (lambda er: er > r)
+        if not any(abs(ec - c) <= 1 and ahead(er) for er, ec in enemy):
+            score += PASSED_PAWN[(6 - r) if white else (r - 1)]
+    return score
+
+
+def _shield(grid, kc, near, far, pawn) -> int:
+    score = 0
+    for c in (kc - 1, kc, kc + 1):
+        if 0 <= c < 8:
+            if grid[near][c] == pawn:
+                score += KING_SHIELD
+            elif grid[far][c] == pawn:
+                score += KING_SHIELD // 2
     return score
 
 
@@ -191,13 +296,33 @@ def _order_moves(board: Board, moves: list[tuple[str, str]]) -> list[tuple[str, 
     return moves
 
 
+def _childScore(child: Board, depth: int, alpha: float, beta: float,
+                maximizing: bool, seen: set | None) -> float:
+    """Score a position reached by one move. Repeating an earlier position, or
+    reaching the fifty-move limit, scores as a draw (0): so the AI avoids
+    repetitions when it's winning and steers into them when it's losing."""
+    if seen is None:
+        return minimax(child, depth - 1, alpha, beta, maximizing)[0]
+    if child.state["repeatedMoves"] >= 100:
+        return 0
+    key = child.positionKey()
+    if key in seen:
+        return 0
+    seen.add(key)  # positions on the current search path count too
+    try:
+        return minimax(child, depth - 1, alpha, beta, maximizing, seen=seen)[0]
+    finally:
+        seen.discard(key)
+
+
 def minimax(board: Board, depth: int, alpha: float, beta: float, maximizing: bool,
-            shuffle: bool = False) -> tuple[float, tuple[str, str] | None]:
+            shuffle: bool = False, seen: set | None = None) -> tuple[float, tuple[str, str] | None]:
     """Minimax with alpha-beta pruning.
 
     Returns (score, best_move) where best_move is (start, end) or None.
     shuffle=True randomises the order of equally good moves (used at the root
     so the AI doesn't play the same game every time).
+    seen: position keys already reached in the game, for draw detection.
     """
     whiteToMove = board.state["whiteTurn"]
 
@@ -209,75 +334,61 @@ def minimax(board: Board, depth: int, alpha: float, beta: float, maximizing: boo
     mate = 99999 + depth
 
     moves = get_all_moves(board, whiteToMove)
-    if not moves:
-        if board.inCheck(whiteToMove):
-            return (-mate if whiteToMove else mate), None
-        return 0, None  # stalemate
-
     if shuffle:
         random.shuffle(moves)  # ties go to whichever comes first
     # Order moves for better alpha-beta pruning (stable sort keeps the shuffle among equals)
     if depth >= 2:
         _order_moves(board, moves)
 
-    best_move = None
-    found_legal = False
-
-    if maximizing:
-        max_eval = float('-inf')
-        for start, end in moves:
-            temp = board.copy()
-            if not temp.move(start, end, False):
-                continue
-            if temp.inCheck(whiteToMove):
-                continue
-            found_legal = True
-            score, _ = minimax(temp, depth - 1, alpha, beta, False)
-            if score > max_eval:
-                max_eval = score
-                best_move = (start, end)
+    best = None
+    bestScore = float('-inf') if maximizing else float('inf')
+    for start, end in moves:
+        temp = board.copy()
+        temp.move(start, end, False)
+        if temp.inCheck(whiteToMove):
+            continue  # illegal: leaves own king in check
+        score = _childScore(temp, depth, alpha, beta, not maximizing, seen)
+        if (score > bestScore) if maximizing else (score < bestScore):
+            bestScore, best = score, (start, end)
+        if maximizing:
             alpha = max(alpha, score)
-            if beta <= alpha:
-                break
-        if not found_legal:
-            if board.inCheck(whiteToMove):
-                return -mate, None
-            return 0, None
-        return max_eval, best_move
-    else:
-        min_eval = float('inf')
-        for start, end in moves:
-            temp = board.copy()
-            if not temp.move(start, end, False):
-                continue
-            if temp.inCheck(whiteToMove):
-                continue
-            found_legal = True
-            score, _ = minimax(temp, depth - 1, alpha, beta, True)
-            if score < min_eval:
-                min_eval = score
-                best_move = (start, end)
+        else:
             beta = min(beta, score)
-            if beta <= alpha:
-                break
-        if not found_legal:
-            if board.inCheck(whiteToMove):
-                return mate, None
-            return 0, None
-        return min_eval, best_move
+        if beta <= alpha:
+            break
+
+    if best is None:  # no legal move: checkmate or stalemate
+        if board.inCheck(whiteToMove):
+            return (-mate if whiteToMove else mate), None
+        return 0, None
+    return bestScore, best
 
 
-def best_move(board: Board, depth: int = 3, randomize: bool = True) -> tuple[str, str] | None:
+def best_move(board: Board, depth: int = 3, randomize: bool = True,
+              history: list[str] | None = None) -> tuple[str, str] | None:
     """Find the best move for the current side using minimax.
 
     Args:
         board: Current board state.
         depth: Search depth (higher = stronger but slower). Default 3.
         randomize: pick randomly among equally good moves, for variety.
+        history: position keys from the game so far (Board.positions), so the
+            AI knows about repetitions. Defaults to board.positions; pass it
+            explicitly when searching a Board.copy(), which has none.
 
     Returns:
         (start, end) tuple, or None if no legal moves.
     """
     maximizing = board.state["whiteTurn"]
-    score, move = minimax(board, depth, float('-inf'), float('inf'), maximizing, shuffle=randomize)
+    seen = set(board.positions if history is None else history)
+    score, move = minimax(board, depth, float('-inf'), float('inf'), maximizing,
+                          shuffle=randomize, seen=seen)
     return move
+
+
+def accepts_draw(board: Board, ai_is_white: bool) -> bool:
+    """Whether the AI accepts a draw offer: yes if it's clearly worse, or if it
+    is about level and the game has gone on a while (20+ moves each)."""
+    score = quiesce(board.copy(), float('-inf'), float('inf'))
+    mine = score if ai_is_white else -score
+    return mine <= -50 or (mine <= 50 and len(board.moveLog) >= 40)
