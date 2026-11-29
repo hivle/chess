@@ -3,6 +3,7 @@ __pycache__/
 
 # Saved games
 saved_game.pgn
+saved_games/
 
 # PyInstaller build output
 build/

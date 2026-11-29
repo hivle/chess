@@ -141,14 +141,19 @@ class Board:
             return '1/2-1/2'
         return '*'
 
-    def toPGN(self, result: str | None = None, white: str = "White", black: str = "Black") -> str:
+    def toPGN(self, result: str | None = None, white: str = "White", black: str = "Black",
+              extra: dict | None = None) -> str:
         """The game as a PGN file, which other chess programs can open.
-        result overrides the automatic result (e.g. after a resignation)."""
+        result overrides the automatic result (e.g. after a resignation).
+        extra: more headers to add, e.g. {"TimeControl": "300"}."""
         import datetime
         result = result or self.result()
+        now = datetime.datetime.now()
         headers = [("Event", "Casual game"), ("Site", "Local"),
-                   ("Date", datetime.date.today().strftime("%Y.%m.%d")), ("Round", "-"),
-                   ("White", white), ("Black", black), ("Result", result)]
+                   ("Date", now.strftime("%Y.%m.%d")), ("Round", "-"),
+                   ("White", white), ("Black", black), ("Result", result),
+                   ("Time", now.strftime("%H:%M:%S"))]
+        headers += list((extra or {}).items())
         head = ''.join(f'[{k} "{v}"]\n' for k, v in headers)
         return f"{head}\n{(self.moveText() + ' ' + result).strip()}\n"
 

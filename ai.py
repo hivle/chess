@@ -232,6 +232,47 @@ def _captures(board: Board, whiteToMove: bool) -> list[tuple[int, str, str]]:
     return caps
 
 
+def _in_check(board: Board, white: bool) -> bool:
+    """Fast "is this side's king attacked?" - looks outward from the king along
+    every line a piece could attack it from, instead of generating all the
+    opponent's moves like Board.inCheck. Same answer, many times quicker."""
+    grid = board.board
+    king = 'K' if white else 'k'
+    for r in range(8):
+        if king in grid[r]:
+            c = grid[r].index(king)
+            break
+    else:
+        return False
+    enemy = str.islower if white else str.isupper
+    # Pawns: a black pawn attacks downward (to row+1), a white one upward
+    pr = r - 1 if white else r + 1
+    pawn = 'p' if white else 'P'
+    if 0 <= pr < 8:
+        for pc in (c - 1, c + 1):
+            if 0 <= pc < 8 and grid[pr][pc] == pawn:
+                return True
+    knight, kingE = ('n', 'k') if white else ('N', 'K')
+    for dr, dc in _KNIGHT:
+        tr, tc = r + dr, c + dc
+        if 0 <= tr < 8 and 0 <= tc < 8 and grid[tr][tc] == knight:
+            return True
+    for dr, dc in _KING:
+        tr, tc = r + dr, c + dc
+        if 0 <= tr < 8 and 0 <= tc < 8 and grid[tr][tc] == kingE:
+            return True
+    for dirs, sliders in ((_ROOK, 'RQ'), (_BISHOP, 'BQ')):
+        for dr, dc in dirs:
+            tr, tc = r + dr, c + dc
+            while 0 <= tr < 8 and 0 <= tc < 8 and grid[tr][tc] in ('0', 'X'):
+                tr, tc = tr + dr, tc + dc
+            if 0 <= tr < 8 and 0 <= tc < 8:
+                t = grid[tr][tc]
+                if enemy(t) and t.upper() in sliders:
+                    return True
+    return False
+
+
 def quiesce(board: Board, alpha: float, beta: float, qdepth: int = QUIESCE_DEPTH) -> float:
     """Keep searching captures until the position is quiet, so the AI doesn't
     stop mid-exchange (e.g. grab a pawn and miss that its queen is then taken)."""
@@ -297,12 +338,12 @@ def _order_moves(board: Board, moves: list[tuple[str, str]]) -> list[tuple[str, 
 
 
 def _childScore(child: Board, depth: int, alpha: float, beta: float,
-                maximizing: bool, seen: set | None) -> float:
+                maximizing: bool, seen: set | None, extensions: int = 2) -> float:
     """Score a position reached by one move. Repeating an earlier position, or
     reaching the fifty-move limit, scores as a draw (0): so the AI avoids
     repetitions when it's winning and steers into them when it's losing."""
     if seen is None:
-        return minimax(child, depth - 1, alpha, beta, maximizing)[0]
+        return minimax(child, depth - 1, alpha, beta, maximizing, extensions=extensions)[0]
     if child.state["repeatedMoves"] >= 100:
         return 0
     key = child.positionKey()
@@ -310,24 +351,33 @@ def _childScore(child: Board, depth: int, alpha: float, beta: float,
         return 0
     seen.add(key)  # positions on the current search path count too
     try:
-        return minimax(child, depth - 1, alpha, beta, maximizing, seen=seen)[0]
+        return minimax(child, depth - 1, alpha, beta, maximizing, seen=seen, extensions=extensions)[0]
     finally:
         seen.discard(key)
 
 
 def minimax(board: Board, depth: int, alpha: float, beta: float, maximizing: bool,
-            shuffle: bool = False, seen: set | None = None) -> tuple[float, tuple[str, str] | None]:
+            shuffle: bool = False, seen: set | None = None,
+            extensions: int = 2) -> tuple[float, tuple[str, str] | None]:
     """Minimax with alpha-beta pruning.
 
     Returns (score, best_move) where best_move is (start, end) or None.
     shuffle=True randomises the order of equally good moves (used at the root
     so the AI doesn't play the same game every time).
     seen: position keys already reached in the game, for draw detection.
+    extensions: how many more times the search may look one move further
+        because the side to move is in check (capped, so long runs of
+        checks can't make it search forever).
     """
     whiteToMove = board.state["whiteTurn"]
 
     if depth == 0:
-        return quiesce(board, alpha, beta), None
+        # Check extension: never stop while the side to move is in check -
+        # otherwise a checkmate one move past the horizon goes unnoticed
+        if extensions > 0 and _in_check(board, whiteToMove):
+            depth, extensions = 1, extensions - 1
+        else:
+            return quiesce(board, alpha, beta), None
 
     # Mate score grows with remaining depth so mates closer to the root
     # (faster mates) outscore slower ones and the AI converts instead of shuffling
@@ -345,9 +395,9 @@ def minimax(board: Board, depth: int, alpha: float, beta: float, maximizing: boo
     for start, end in moves:
         temp = board.copy()
         temp.move(start, end, False)
-        if temp.inCheck(whiteToMove):
+        if _in_check(temp, whiteToMove):
             continue  # illegal: leaves own king in check
-        score = _childScore(temp, depth, alpha, beta, not maximizing, seen)
+        score = _childScore(temp, depth, alpha, beta, not maximizing, seen, extensions)
         if (score > bestScore) if maximizing else (score < bestScore):
             bestScore, best = score, (start, end)
         if maximizing:
@@ -358,7 +408,7 @@ def minimax(board: Board, depth: int, alpha: float, beta: float, maximizing: boo
             break
 
     if best is None:  # no legal move: checkmate or stalemate
-        if board.inCheck(whiteToMove):
+        if _in_check(board, whiteToMove):
             return (-mate if whiteToMove else mate), None
         return 0, None
     return bestScore, best

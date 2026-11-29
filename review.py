@@ -1,0 +1,122 @@
+"""Game review: grade every move of a game, like chess.com's Game Review.
+
+For each move, the AI searches the position before it to find the best move
+and its score, then scores the move that was actually played the same way the
+search scores each candidate (one level shallower). The difference, measured
+as lost winning chances, gives the move its label and an accuracy score.
+
+The win% and accuracy formulas are the ones lichess publishes.
+"""
+import math
+from dataclasses import dataclass
+from game import Board
+from ai import minimax
+
+REVIEW_DEPTH = 2  # 2 plies + capture search: ~0.1-0.2s per move
+
+# (label, most winning-chance % the move may lose), best first.
+# "Best" means the engine's own choice (or no measurable loss).
+LABELS = [("Best", 0.5), ("Excellent", 2), ("Good", 5),
+          ("Inaccuracy", 10), ("Mistake", 15), ("Blunder", 101)]
+
+# Colours close to chess.com's
+COLOURS = {
+    "Best": (129, 182, 76), "Excellent": (129, 182, 76), "Good": (149, 183, 118),
+    "Inaccuracy": (247, 192, 69), "Mistake": (229, 143, 42), "Blunder": (202, 52, 49),
+}
+
+INF = float('inf')
+
+
+@dataclass
+class MoveReview:
+    ply: int               # 0 = White's first move
+    san: str               # the move played, e.g. 'Nf3'
+    label: str             # Best / Excellent / Good / Inaccuracy / Mistake / Blunder
+    evalBefore: float      # centipawns, White's view, before the move (best play)
+    evalAfter: float       # centipawns, White's view, after the move played
+    bestMove: tuple | None  # (start, end) the engine preferred
+    bestSan: str           # it in notation, e.g. 'Bxf7'
+    drop: float            # winning chance the mover gave away, in %
+    accuracy: float        # 0-100 for this move
+
+    @property
+    def white(self) -> bool:
+        return self.ply % 2 == 0
+
+
+def win_percent(cp: float) -> float:
+    """White's chance of winning (0-100) for an evaluation in centipawns."""
+    cp = max(-10000, min(10000, cp))
+    return 50 + 50 * (2 / (1 + math.exp(-0.00368208 * cp)) - 1)
+
+
+def move_accuracy(drop: float) -> float:
+    """Accuracy of one move (0-100) from the winning chance it lost."""
+    return max(0.0, min(100.0, 103.1668 * math.exp(-0.04354 * drop) - 3.1669))
+
+
+def classify(drop: float, playedBest: bool) -> str:
+    if playedBest:
+        return "Best"
+    for label, limit in LABELS:
+        if drop < limit:
+            return label
+    return "Blunder"
+
+
+def review_moves(moves, depth: int = REVIEW_DEPTH, on_progress=None, should_stop=None) -> list[MoveReview]:
+    """Grade each move of a game played from the starting position.
+
+    moves: list of (start, end, promotion), e.g. from Board.moveLog.
+    on_progress(done, total, review): called after each move is graded.
+    should_stop(): return True to abandon the review early.
+    """
+    board = Board()
+    reviews = []
+    for ply, (start, end, promotion) in enumerate(moves):
+        if should_stop and should_stop():
+            break
+        white = board.state["whiteTurn"]
+        bestScore, best = minimax(board.copy(), depth, -INF, INF, white)
+        san = board.notation(start, end, promotion)
+        bestSan = board.notation(*best) if best else ''
+
+        after = board.copy()
+        after.move(start, end, False, promotion)
+        playedScore, _ = minimax(after, depth - 1, -INF, INF, not white)
+
+        # Winning chances from the mover's point of view, before and after
+        before = win_percent(bestScore) if white else 100 - win_percent(bestScore)
+        now = win_percent(playedScore) if white else 100 - win_percent(playedScore)
+        drop = max(0.0, before - now)
+        playedBest = best == (start, end) or drop < LABELS[0][1]
+
+        review = MoveReview(ply, san, classify(drop, playedBest), bestScore, playedScore,
+                            best, bestSan, drop, move_accuracy(drop))
+        reviews.append(review)
+        board.move(start, end, False, promotion)
+        if on_progress:
+            on_progress(ply + 1, len(moves), review)
+    return reviews
+
+
+def accuracy(reviews: list[MoveReview], white: bool) -> float | None:
+    """Average accuracy (0-100) of one side's moves, or None if it made none."""
+    scores = [r.accuracy for r in reviews if r.white == white]
+    return sum(scores) / len(scores) if scores else None
+
+
+def summary(reviews: list[MoveReview]) -> dict[str, tuple[int, int]]:
+    """How many moves each side made of each label: {label: (white, black)}."""
+    counts = {label: [0, 0] for label, _ in LABELS}
+    for r in reviews:
+        counts[r.label][0 if r.white else 1] += 1
+    return {label: tuple(c) for label, c in counts.items()}
+
+
+def eval_text(cp: float) -> str:
+    """Short evaluation, e.g. '0.4', '-1.2' (positive = White better), or 'Mate'."""
+    if abs(cp) >= 90000:
+        return "Mate" if cp > 0 else "-Mate"
+    return f"{cp / 100:.1f}"

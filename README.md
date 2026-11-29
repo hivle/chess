@@ -42,6 +42,29 @@ The app appears in `dist/`. PyInstaller builds for the system it runs on, so bui
 - **Play as White / Black** — click to switch sides. As Black, the AI plays White and moves first.
 - **Clock: off / 5 min / 10 min** — click to change the time per side.
 - **2 Player**, **AI Easy / Medium / Hard** — start a game.
+- **Saved Games** — your saved games (see below).
+
+## Saved games
+Press **S** (or **Save**) during a game to save it. Each game gets its own save; saving the same game again updates it.
+
+**Saved Games** (in the menu, or **L** / **Load** during a game) lists them newest first, with the date and time saved, who played (e.g. *Player vs Computer Hard*), how many moves, and the result or *In progress*. Pick one, then:
+- **Continue** — carry on where you left off, with the same AI level, side and clock times
+- **Review** — open it in Game Review
+- **Delete** — press twice to confirm
+
+Use the mouse, or **↑ / ↓**, **Enter** to continue, **Delete** to delete and **Esc** to go back.
+
+Saves are ordinary PGN files in a `saved_games` folder (next to the game, next to `Chess.exe`, or in Documents for the Mac app), so other chess programs can open them too.
+
+## Game Review
+Like chess.com's Game Review: after a game ends, click **Review** (or pick **Review Saved Game** in the menu). The AI grades every move as **Best**, **Excellent**, **Good**, **Inaccuracy**, **Mistake** or **Blunder** by how much winning chance it gave away, and works out each player's accuracy.
+
+- The start position shows a summary: accuracy and how many moves of each grade each player made.
+- Step through the game with **← / →**, jump with **Home / End**, or press **Space** to play it back automatically.
+- Each move gets a coloured badge; when you didn't play the best move, a green arrow shows what the AI would have played.
+- The strip along the top of the bottom bar shows who's winning.
+
+The analysis runs in the background (about 10 seconds for a 40-move game), so you can start stepping through straight away. It searches as deep as the Medium AI, so it reliably catches blunders and missed tactics, but it isn't a grandmaster. In the terminal version, type `review`.
 
 ## Controls
 - **Left click** — select piece / move
@@ -50,12 +73,12 @@ The app appears in `dist/`. PyInstaller builds for the system it runs on, so bui
 - **← / →** — undo / redo (in AI mode, your move and the AI's reply together; clocks rewind too)
 - **R** — resign (press twice to confirm)
 - **D** — offer a draw (the AI accepts only if it isn't doing better)
-- **S / L** — save / load the game (`saved_game.pgn` in the game folder)
-- **Q** — back to the menu
+- **S** — save the game; **L** — open your saved games
+- **Q** or **Esc** — back to the menu
 
 The buttons in the bar under the board do the same as R, D, S and L. The window can be resized, and its title shows the latest moves.
 
-In the terminal version, type moves like `e2e4` (add a letter to promote, e.g. `e7e8n`), or `undo`, `redo`, `moves`, `resign`, `draw`, `save`, `load`, `help`, `quit`. `save` and `load` take an optional file name.
+In the terminal version, type moves like `e2e4` (add a letter to promote, e.g. `e7e8n`), or `undo`, `redo`, `moves`, `review`, `resign`, `draw`, `save`, `saves` (list your saved games), `load 2` / `delete 2` (game number 2 in that list), `help`, `quit`.
 
 ## The AI
 Minimax search with alpha-beta pruning, plus a capture search past its depth so it doesn't walk into recaptures. It judges positions by material, piece placement, pawn structure (doubled, isolated and passed pawns) and king safety, knows when a repetition or the fifty-move rule would draw, and picks randomly between equally good moves so games vary.
