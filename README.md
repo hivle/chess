@@ -3,23 +3,40 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 
 ![game_play](screenshots/0.png "game_play")
 
-## Install
-```
-pip install pygame pytest
-```
+## Download and play (no Python needed)
+Ready-made apps are built automatically for every update to `main`:
 
-## Play
-**GUI** (requires pygame):
-```
-python play.py
-```
+1. Open the repo's **Actions** tab, click **Build apps**, then the latest run.
+2. Under **Artifacts**, download the one for your system:
+   - **Windows:** `Chess-windows.zip` → unzip → double-click `Chess.exe`.
+     Windows may say "Windows protected your PC" because the app isn't signed: click **More info → Run anyway**.
+   - **Mac:** `Chess-mac.zip` → unzip → **right-click** `Chess.app` → **Open** → **Open**
+     (only needed the first time; the app isn't signed by Apple). Saved games go in your Documents folder.
+   - **Linux:** `Chess-linux.tar.gz` → extract → double-click `Chess` (or run `./Chess`).
 
-**Terminal** (no dependencies):
+Version tags (e.g. `v1.0`) also publish these files on the repo's **Releases** page.
+
+## Play from the source code
+Double-click the launcher for your system. It needs [Python 3](https://www.python.org/downloads/) and installs pygame by itself the first time:
+- **Windows:** `Chess.bat`
+- **Mac:** `Chess.command`
+- **Linux:** `chess.sh` (or run `./chess.sh --install` once to add Chess to your applications menu)
+
+Or from a terminal:
 ```
-python play_cli.py
+pip install pygame
+python play.py        # window version
+python play_cli.py    # terminal version (no pygame needed)
 ```
 
 Both can be started from any folder.
+
+### Build the app yourself
+```
+pip install pyinstaller pygame pillow
+pyinstaller chess.spec --noconfirm
+```
+The app appears in `dist/`. PyInstaller builds for the system it runs on, so build on Windows for the `.exe`, on a Mac for the `.app`.
 
 ## Menu
 - **Play as White / Black** — click to switch sides. As Black, the AI plays White and moves first.
@@ -45,5 +62,6 @@ Minimax search with alpha-beta pruning, plus a capture search past its depth so 
 
 ## Run Tests
 ```
+pip install pygame pytest
 python -m pytest tests/ -v
 ```
