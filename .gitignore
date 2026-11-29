@@ -1,2 +1,5 @@
 __pycache__/
 .vscode/
+
+# Saved games
+saved_game.pgn
