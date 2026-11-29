@@ -1,14 +1,26 @@
 #!/usr/bin/env python3
 """Chess with a pygame window: menu, AI opponent, clock, save/load."""
 import os
+import sys
 import threading
 from game import Board
 from ai import best_move, accepts_draw
+os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
 from pygame import *
 
-# Find images/fonts next to this file, so the game starts from any folder
-HERE = os.path.dirname(os.path.abspath(__file__))
-SAVE_FILE = os.path.join(HERE, 'saved_game.pgn')
+# Where the images/font are: next to this file normally, or - inside a
+# PyInstaller .exe - in the temporary folder the exe unpacks itself into
+HERE = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+# Saved games: next to the program normally; next to the .exe / Linux app when
+# built (the unpack folder is deleted on exit); in Documents for the Mac .app,
+# since files inside an app bundle aren't meant to be written to
+if not getattr(sys, 'frozen', False):
+    SAVE_DIR = HERE
+elif sys.platform == 'darwin':
+    SAVE_DIR = os.path.join(os.path.expanduser('~'), 'Documents')
+else:
+    SAVE_DIR = os.path.dirname(sys.executable)
+SAVE_FILE = os.path.join(SAVE_DIR, 'saved_game.pgn')
 CLOCK_CHOICES = [None, 5 * 60, 10 * 60]  # seconds per side; None = no clock
 AI_NAMES = {1: 'Easy', 2: 'Medium', 3: 'Hard'}
 
@@ -58,6 +70,9 @@ class play:
     def __init__(self, side: bool = True, size: int = 600, flip: bool = False, ai_depth: int = 0):
         init()
         display.set_caption("Chess")
+        iconPath = os.path.join(HERE, 'style', 'icon.png')
+        if os.path.exists(iconPath):
+            display.set_icon(image.load(iconPath))  # window / taskbar icon
         self.new = Board()
         self.flip = flip
         self.m = True            # True while the menu is showing

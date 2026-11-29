@@ -3,3 +3,10 @@ __pycache__/
 
 # Saved games
 saved_game.pgn
+
+# PyInstaller build output
+build/
+dist/
+
+# Private Python environment made by chess.sh
+.venv/
