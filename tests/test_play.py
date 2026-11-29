@@ -161,3 +161,33 @@ def test_promotion_picker(g):
     # Picker column: Q on b8, then N on b7's screen cell
     click_square(g, 'b7')
     assert b.name('b8') == 'N'
+
+
+def _game_over_button(g, label):
+    """Centre of a button on the game-over screen, found by colour-free maths
+    mirroring drawGameOver's layout."""
+    frames(g)
+    cx, cy = g.ox + g.size // 2, g.oy + g.size // 2
+    y = cy + 4 + g.small.get_height()  # headline detail line
+    padX, padY, gap = g.square // 4, g.square // 8, g.square // 4
+    labels = [g.medium.render(l, True, (0, 0, 0)) for l in ("Menu", "Exit")]
+    widths = [s.get_width() + padX * 2 for s in labels]
+    h = labels[0].get_height() + padY * 2
+    x = cx - (sum(widths) + gap) // 2
+    y += g.square // 3
+    if label == "Exit":
+        x += widths[0] + gap
+        return x + widths[1] // 2, y + h // 2
+    return x + widths[0] // 2, y + h // 2
+
+
+def test_menu_button_after_resign(g):
+    g.resign(); g.resign()
+    click(g, *_game_over_button(g, "Menu"))
+    assert g.m and g.running
+
+
+def test_exit_button_after_resign(g):
+    g.resign(); g.resign()
+    click(g, *_game_over_button(g, "Exit"))
+    assert not g.running
