@@ -135,9 +135,11 @@ class play:
         self.lastMoveTint = Surface((sq, sq), SRCALPHA)
         self.lastMoveTint.fill((255, 255, 51, 105))
         self.selectTint = self.lastMoveTint
-        # Squares the selected piece can move to (or capture on) turn green
+        # Squares the selected piece can move to turn green; captures turn red
         self.moveTint = Surface((sq, sq), SRCALPHA)
         self.moveTint.fill((90, 190, 60, 130))
+        self.captureTint = Surface((sq, sq), SRCALPHA)
+        self.captureTint.fill((225, 60, 45, 140))
         # Check: red glow behind the king, strongest in the middle
         self.checkGlow = Surface((sq, sq), SRCALPHA)
         steps = max(8, sq // 3)
@@ -535,10 +537,12 @@ class play:
             start, end = self.new.moveLog[-1][:2]
             for sq in (start, end):
                 self.screen.blit(self.lastMoveTint, self._squarePixel(sq, vs))
-        if self.isSelected:  # selected piece yellow, where it can go green
+        if self.isSelected:  # selected piece yellow, moves green, captures red
             self.screen.blit(self.selectTint, self._squarePixel(self.selectedSquare, vs))
-            for target in self.tempresult + self.tempattack:
+            for target in self.tempresult:
                 self.screen.blit(self.moveTint, self._squarePixel(target, vs))
+            for target in self.tempattack:
+                self.screen.blit(self.captureTint, self._squarePixel(target, vs))
         self.markCheck(side)  # under the pieces, so the king sits on the glow
         for i, row in enumerate(self.new.board):
             for j, piece in enumerate(row):
