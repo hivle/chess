@@ -135,12 +135,9 @@ class play:
         self.lastMoveTint = Surface((sq, sq), SRCALPHA)
         self.lastMoveTint.fill((255, 255, 51, 105))
         self.selectTint = self.lastMoveTint
-        # Legal move: small see-through dark dot in the middle of the square
-        self.moveDot = Surface((sq, sq), SRCALPHA)
-        draw.circle(self.moveDot, (0, 0, 0, 75), centre, max(4, sq * 17 // 100))
-        # Capture: see-through dark ring around the piece that can be taken
-        self.captureRing = Surface((sq, sq), SRCALPHA)
-        draw.circle(self.captureRing, (0, 0, 0, 75), centre, sq // 2, max(3, sq // 11))
+        # Squares the selected piece can move to (or capture on) turn green
+        self.moveTint = Surface((sq, sq), SRCALPHA)
+        self.moveTint.fill((90, 190, 60, 130))
         # Check: red glow behind the king, strongest in the middle
         self.checkGlow = Surface((sq, sq), SRCALPHA)
         steps = max(8, sq // 3)
@@ -516,14 +513,6 @@ class play:
             else:
                 self._clearSelection()
 
-        # Move hints (the selected square's tint is drawn under the pieces in draw_board)
-        if self.isSelected:
-            for target in self.tempresult:
-                self.screen.blit(self.moveDot, self._squarePixel(target, vs))
-            for target in self.tempattack:
-                # En passant lands on an empty square, so it gets a dot, not a ring
-                hint = self.moveDot if self.new.name(target) == 'X' else self.captureRing
-                self.screen.blit(hint, self._squarePixel(target, vs))
 
     def markCheck(self, side: bool = True):
         """Red glow behind a king in check (drawn before the pieces)."""
@@ -546,8 +535,10 @@ class play:
             start, end = self.new.moveLog[-1][:2]
             for sq in (start, end):
                 self.screen.blit(self.lastMoveTint, self._squarePixel(sq, vs))
-        if self.isSelected:
+        if self.isSelected:  # selected piece yellow, where it can go green
             self.screen.blit(self.selectTint, self._squarePixel(self.selectedSquare, vs))
+            for target in self.tempresult + self.tempattack:
+                self.screen.blit(self.moveTint, self._squarePixel(target, vs))
         self.markCheck(side)  # under the pieces, so the king sits on the glow
         for i, row in enumerate(self.new.board):
             for j, piece in enumerate(row):
