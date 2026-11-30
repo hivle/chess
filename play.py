@@ -129,6 +129,10 @@ class play:
         self.saveScroll = 0      # first visible row
         self.confirmDelete = (None, 0)  # (path, until ms) armed by a first Delete press
         self.saveButtons, self.saveRows = {}, {}
+        self.menuButtons = {}
+        # Menu background: a demo game the AI plays against itself
+        self.demo = Board()
+        self.demoTimer = 0
         self.saveButtonsTop = 0
 
         self.screen = display.set_mode((size, size + self._barHeight(size, size)), RESIZABLE)
@@ -160,6 +164,8 @@ class play:
         self.small = font.Font(self.fontPath, max(10, self.bar * 9 // 20))
         self.medium = font.Font(self.fontPath, max(12, self.square * 3 // 10))
         self.badgeFont = font.Font(self.fontPath, max(8, self.square * 11 // 50))
+        self.titleFont = font.Font(self.fontPath, max(24, self.square))
+        self._makeMenuBackground(w, h)
         self._makeHighlights()
         self.dim = Surface((self.size, self.size), SRCALPHA)
         self.dim.fill((0, 0, 0, 120))
@@ -614,35 +620,96 @@ class play:
         self.screen.blit(hover if is_hover else normal, (x, y))
         return is_hover and clicked
 
-    def menu(self):
-        self.screen.fill(self.white)
-        title = self.text.render("Chess", True, (84, 54, 36))
-        self.screen.blit(title, ((self.width - title.get_width()) // 2, self.height // 6))
+    def _makeMenuBackground(self, w, h):
+        """Big board filling the window, and a shade that darkens toward the
+        lower right so the menu text stands out."""
+        import math
+        self.menuSquare = math.ceil(max(w, h) / 8)
+        size = self.menuSquare * 4 // 5
+        names = {'P': 'pawn', 'R': 'rook', 'B': 'bishop', 'Q': 'queen', 'N': 'knight', 'K': 'king'}
+        self.menuPieces = {}
+        for letter, name in names.items():
+            self.menuPieces[letter] = transform.scale(self.rawImages[name], (size, size))
+            self.menuPieces[letter.lower()] = transform.scale(self.rawImages[name + '1'], (size, size))
+        self.menuShade = Surface((w, h), SRCALPHA)
+        for x in range(w):  # darker toward the right...
+            draw.line(self.menuShade, (15, 9, 5, int(95 + 120 * (x / w) ** 1.6)), (x, 0), (x, h))
+        bottom = Surface((w, h), SRCALPHA)
+        for y in range(h):  # ...and toward the bottom
+            draw.line(bottom, (15, 9, 5, int(90 * (y / h) ** 2)), (0, y), (w, y))
+        self.menuShade.blit(bottom, (0, 0))
 
+    def _drawMenuBackground(self, dt_ms):
+        """The demo game: the Easy AI plays itself, one move a second."""
+        self.demoTimer += dt_ms
+        if self.demoTimer >= 1100:
+            self.demoTimer = 0
+            over = self.demo.result() != '*' or len(self.demo.moveLog) >= 120
+            move = None if over else best_move(self.demo, 1)
+            if move:
+                self.demo.move(*move)
+            else:
+                self.demo = Board()  # game finished: start a new one
+        sq = self.menuSquare
+        ox, oy = (self.width - sq * 8) // 2, (self.height - sq * 8) // 2
+        last = self.demo.moveLog[-1][:2] if self.demo.moveLog else ()
+        cent = (sq - sq * 4 // 5) // 2
+        for r in range(8):
+            for c in range(8):
+                x, y = ox + c * sq, oy + r * sq
+                draw.rect(self.screen, self.black if (r + c) % 2 else self.white, (x, y, sq, sq))
+                if self.demo.chessPos(r, c) in last:
+                    tint = Surface((sq, sq), SRCALPHA)
+                    tint.fill((255, 255, 51, 90))
+                    self.screen.blit(tint, (x, y))
+                piece = self.demo.board[r][c]
+                if piece in self.menuPieces:
+                    self.screen.blit(self.menuPieces[piece], (x + cent, y + cent))
+        self.screen.blit(self.menuShade, (0, 0))
+
+    def _shadowText(self, fnt, text, colour, pos):
+        x, y = pos
+        self.screen.blit(fnt.render(text, True, (10, 6, 3)), (x + 3, y + 3))
+        surf = fnt.render(text, True, colour)
+        self.screen.blit(surf, (x, y))
+        return surf
+
+    def _cornerButton(self, label, right, y, mx, my):
+        """Right-aligned menu item; on hover it turns gold and slides left
+        with a little arrow. Returns True when clicked."""
+        w, h = self.text.size(label)
+        hit = Rect(right - w - h, y, w + h, h)
+        hover = hit.collidepoint(mx, my)
+        x = right - w - (h // 3 if hover else 0)
+        self._shadowText(self.text, label, (255, 205, 80) if hover else (245, 235, 220), (x, y))
+        if hover:
+            a = h // 4
+            draw.polygon(self.screen, (255, 205, 80),
+                         [(x - a * 2, y + h // 2 - a), (x - a * 2, y + h // 2 + a), (x - a // 2, y + h // 2)])
+        self.menuButtons[label] = hit
+        return hover and self.click
+
+    def menu(self, dt_ms: int = 16):
+        self._drawMenuBackground(dt_ms)
+        margin = max(16, self.width // 22)
         mx, my = mouse.get_pos()
-        clock = CLOCK_CHOICES[self.clockSetting]
-        options = [
-            ("Play as White" if self.side else "Play as Black", 'side'),   # settings (brown)
-            (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock'),
-            ("2 Player", 0),
-            ("AI Easy", 1),
-            ("AI Medium", 2),
-            ("AI Hard", 3),
-            ("Saved Games", 'saves'),
-            ("Quit", -1),
-        ]
-        y0 = self.height // 6 + title.get_height() * 2
-        gap = min(self.square * 3 // 4, (self.height - y0) // len(options))
-        for i, (label, action) in enumerate(options):
-            # Settings are drawn in brown so they read as switches, not game modes
-            colours = ((84, 54, 36), (140, 95, 60)) if action in ('side', 'clock') else ()
-            if self._menu_button(label, y0 + i * gap, mx, my, self.click, *colours):
+        self.menuButtons = {}  # label -> rect, for tests
+
+        # Title, top left
+        title = self._shadowText(self.titleFont, "Chess", (255, 240, 215), (margin, margin))
+        self._shadowText(self.small, "Play the AI - review your games", (225, 205, 175),
+                         (margin + 4, margin + title.get_height() + 4))
+
+        # Main buttons, stacked up from the lower right corner
+        options = [("2 Player", 0), ("AI Easy", 1), ("AI Medium", 2), ("AI Hard", 3),
+                   ("Saved Games", 'saves'), ("Quit", -1)]
+        lineH = self.text.get_height()
+        gap = min(lineH * 13 // 10, (self.height - margin * 3 - title.get_height()) // len(options))
+        y = self.height - margin - lineH - gap * (len(options) - 1)
+        for label, action in options:
+            if self._cornerButton(label, self.width - margin, y, mx, my):
                 self.click = False
-                if action == 'side':
-                    self.side = not self.side
-                elif action == 'clock':
-                    self.clockSetting = (self.clockSetting + 1) % len(CLOCK_CHOICES)
-                elif action == -1:
+                if action == -1:
                     self.running = False
                 elif action == 'saves':
                     self.openSaves()
@@ -650,6 +717,32 @@ class play:
                     self.ai_depth = action
                     self.newGame()
                     self.m = False
+            y += gap
+
+        # Settings, lower left: small switches you click to change
+        clock = CLOCK_CHOICES[self.clockSetting]
+        settings = [("Play as White" if self.side else "Play as Black", 'side'),
+                    (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock')]
+        y = self.height - margin
+        for label, action in reversed(settings):
+            text = self._renderText(label, (245, 235, 220))
+            pad = text.get_height() // 2
+            rect = Rect(margin, y - text.get_height() - pad * 2, text.get_width() + pad * 2,
+                        text.get_height() + pad)
+            hover = rect.collidepoint(mx, my)
+            pill = Surface(rect.size, SRCALPHA)
+            draw.rect(pill, (255, 205, 80, 70) if hover else (0, 0, 0, 110), pill.get_rect(),
+                      border_radius=rect.height // 2)
+            self.screen.blit(pill, rect.topleft)
+            self.screen.blit(text, (rect.x + pad, rect.y + pad // 2))
+            self.menuButtons[label] = rect
+            if hover and self.click:
+                self.click = False
+                if action == 'side':
+                    self.side = not self.side
+                else:
+                    self.clockSetting = (self.clockSetting + 1) % len(CLOCK_CHOICES)
+            y = rect.y - pad // 2
 
     # ── Board and selection ───────────────────────────────────────────────
 
@@ -1241,7 +1334,7 @@ class play:
             # just above the buttons, clear of the list
             self.drawToast(self.saveButtonsTop - self.small.get_height() - 26)
         elif self.m:
-            self.menu()
+            self.menu(dt_ms)
             self.drawToast()
         elif self.reviewing:
             self.updateReviewPlayback(dt_ms)
