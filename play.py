@@ -9,7 +9,15 @@ from ai import best_move, accepts_draw
 from review import review_moves, iter_review, accuracy, summary, eval_text, win_percent, COLOURS, LABELS
 import savegames as sg
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
-from pygame import *
+# Import pygame's parts by name: "from pygame import *" leaves some of them
+# out in the browser build (pygbag), where the game then crashed on init()
+import pygame
+from pygame import display, draw, event, font, image, mouse, time, transform, Rect, Surface
+from pygame.locals import (
+    QUIT, KEYDOWN, MOUSEBUTTONDOWN, MOUSEWHEEL, VIDEORESIZE, RESIZABLE, SRCALPHA,
+    K_LEFT, K_RIGHT, K_UP, K_DOWN, K_HOME, K_END, K_SPACE, K_RETURN, K_KP_ENTER,
+    K_ESCAPE, K_DELETE, K_q, K_r, K_d, K_s, K_l,
+)
 
 # Where the images/font are: next to this file normally, or - inside a
 # PyInstaller .exe - in the temporary folder the exe unpacks itself into
@@ -74,7 +82,7 @@ class play:
     PROMO_CHOICES = ['Q', 'N', 'R', 'B']
 
     def __init__(self, side: bool = True, size: int = 600, flip: bool = False, ai_depth: int = 0):
-        init()
+        pygame.init()
         display.set_caption("Chess")
         iconPath = os.path.join(HERE, 'style', 'icon.png')
         if os.path.exists(iconPath):
@@ -1401,7 +1409,7 @@ async def main_async():
         g1.frame(dt)
         await asyncio.sleep(0)
     if not WEB:
-        quit()
+        pygame.quit()
 
 
 def main():
