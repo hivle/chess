@@ -65,18 +65,12 @@ def classify(drop: float, playedBest: bool) -> str:
     return "Blunder"
 
 
-def review_moves(moves, depth: int = REVIEW_DEPTH, on_progress=None, should_stop=None) -> list[MoveReview]:
-    """Grade each move of a game played from the starting position.
-
-    moves: list of (start, end, promotion), e.g. from Board.moveLog.
-    on_progress(done, total, review): called after each move is graded.
-    should_stop(): return True to abandon the review early.
-    """
+def iter_review(moves, depth: int = REVIEW_DEPTH):
+    """Grade the moves one at a time, yielding each MoveReview as it's done.
+    Lets a caller do a little work per frame (the web version can't use
+    background threads)."""
     board = Board()
-    reviews = []
     for ply, (start, end, promotion) in enumerate(moves):
-        if should_stop and should_stop():
-            break
         white = board.state["whiteTurn"]
         bestScore, best = minimax(board.copy(), depth, -INF, INF, white)
         san = board.notation(start, end, promotion)
@@ -92,12 +86,25 @@ def review_moves(moves, depth: int = REVIEW_DEPTH, on_progress=None, should_stop
         drop = max(0.0, before - now)
         playedBest = best == (start, end) or drop < LABELS[0][1]
 
-        review = MoveReview(ply, san, classify(drop, playedBest), bestScore, playedScore,
-                            best, bestSan, drop, move_accuracy(drop))
-        reviews.append(review)
+        yield MoveReview(ply, san, classify(drop, playedBest), bestScore, playedScore,
+                         best, bestSan, drop, move_accuracy(drop))
         board.move(start, end, False, promotion)
+
+
+def review_moves(moves, depth: int = REVIEW_DEPTH, on_progress=None, should_stop=None) -> list[MoveReview]:
+    """Grade each move of a game played from the starting position.
+
+    moves: list of (start, end, promotion), e.g. from Board.moveLog.
+    on_progress(done, total, review): called after each move is graded.
+    should_stop(): return True to abandon the review early.
+    """
+    reviews = []
+    for review in iter_review(moves, depth):
+        if should_stop and should_stop():
+            break
+        reviews.append(review)
         if on_progress:
-            on_progress(ply + 1, len(moves), review)
+            on_progress(len(reviews), len(moves), review)
     return reviews
 
 

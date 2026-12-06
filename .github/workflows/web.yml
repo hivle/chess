@@ -1,0 +1,68 @@
+# Builds the web version (pygame in the browser, via pygbag) and publishes it
+# to GitHub Pages: https://<owner>.github.io/<repo>/
+#
+# One-time setup: repo Settings -> Pages -> Build and deployment -> Source:
+# "GitHub Actions". On pull requests it only builds, as a check.
+name: Web version
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install
+        run: python -m pip install pygbag==0.9.3 pygame pytest
+
+      - name: Test
+        run: python -m pytest tests -q
+
+      - name: Build web version
+        run: python build_web.py
+
+      - name: Check the build
+        run: |
+          ls -la build_web/chess/build/web
+          test -f build_web/chess/build/web/index.html
+          test -f build_web/chess/build/web/chess.apk
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build_web/chess/build/web
+
+      - name: Keep the itch.io zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chess-web-itch.io.zip
+          path: build_web/chess/build/web.zip
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
