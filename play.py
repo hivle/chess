@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Chess with a pygame window: menu, AI opponent, clock, save/load."""
+import asyncio
 import os
 import sys
 import threading
 from game import Board
 from ai import best_move, accepts_draw
-from review import review_moves, accuracy, summary, eval_text, win_percent, COLOURS, LABELS
+from review import review_moves, iter_review, accuracy, summary, eval_text, win_percent, COLOURS, LABELS
 import savegames as sg
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
 from pygame import *
@@ -13,6 +14,10 @@ from pygame import *
 # Where the images/font are: next to this file normally, or - inside a
 # PyInstaller .exe - in the temporary folder the exe unpacks itself into
 HERE = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+# Running in a web browser (pygbag)? There, Python can't start threads, and
+# quitting would just freeze the page.
+WEB = sys.platform == 'emscripten'
+THREADS = not WEB
 # Saved games: next to the program normally; next to the .exe / Linux app when
 # built (the unpack folder is deleted on exit); in Documents for the Mac .app,
 # since files inside an app bundle aren't meant to be written to
@@ -120,6 +125,7 @@ class play:
         self.reviewResultText = ''
         self.reviewPlaying = False
         self.reviewTimer = 0
+        self.reviewSteps = None  # browser: the analysis, advanced one move per frame
 
         # Saved games: the file this game saves to, and the browser screen
         self.saveFile = None
@@ -244,7 +250,9 @@ class play:
 
     def updateAI(self, side: bool):
         """Start the AI on its turn, and play its move once the search is done.
-        The search runs in a thread so the window keeps responding."""
+        The search runs in a thread so the window keeps responding. In the
+        browser (no threads) it runs on the next frame instead, so the
+        player's move and "AI thinking..." are on screen first."""
         if self.ai_depth == 0 or self.whiteTurn == side:
             return
         if self.aiToken in self.aiResults:
@@ -257,9 +265,13 @@ class play:
             self.aiStartedToken = self.aiToken
             # Search a copy, so the real board can be drawn/undone meanwhile;
             # pass the game's positions so the AI knows about repetitions
-            threading.Thread(target=self._aiWorker,
-                             args=(self.new.copy(), list(self.new.positions), self.aiToken),
-                             daemon=True).start()
+            if THREADS:
+                threading.Thread(target=self._aiWorker,
+                                 args=(self.new.copy(), list(self.new.positions), self.aiToken),
+                                 daemon=True).start()
+        elif not THREADS:
+            self._aiWorker(self.new.copy(), list(self.new.positions), self.aiToken)
+            self.updateAI(side)  # play it right away
 
     def cancelAI(self):
         self.aiToken += 1
@@ -702,7 +714,7 @@ class play:
 
         # Main buttons, stacked up from the lower right corner
         options = [("2 Player", 0), ("AI Easy", 1), ("AI Medium", 2), ("AI Hard", 3),
-                   ("Saved Games", 'saves'), ("Quit", -1)]
+                   ("Saved Games", 'saves')] + ([] if WEB else [("Quit", -1)])
         lineH = self.text.get_height()
         gap = min(lineH * 13 // 10, (self.height - margin * 3 - title.get_height()) // len(options))
         y = self.height - margin - lineH - gap * (len(options) - 1)
@@ -876,7 +888,9 @@ class play:
             y += sub.get_height()
 
         # Buttons: review the game, back to the menu, or quit
-        buttons = [("Review", self.reviewCurrent), ("Menu", self.goToMenu), ("Exit", self.exit)]
+        buttons = [("Review", self.reviewCurrent), ("Menu", self.goToMenu)]
+        if not WEB:  # in a browser tab, "exit" would just freeze the page
+            buttons.append(("Exit", self.exit))
         padX, padY, gap = self.square // 4, self.square // 8, self.square // 4
         labels = [self.medium.render(label, True, (240, 225, 200)) for label, _ in buttons]
         widths = [s.get_width() + padX * 2 for s in labels]
@@ -938,11 +952,25 @@ class play:
             if token == self.reviewToken:  # ignore a review that was abandoned
                 self.reviewResults.append(review)
 
-        threading.Thread(target=review_moves, args=(moves,),
-                         kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
-                         daemon=True).start()
+        if THREADS:
+            self.reviewSteps = None
+            threading.Thread(target=review_moves, args=(moves,),
+                             kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
+                             daemon=True).start()
+        else:
+            self.reviewSteps = iter_review(moves)  # advanced one move per frame
+
+    def stepReviewAnalysis(self):
+        """Browser only: grade one more move this frame."""
+        if self.reviewSteps is None:
+            return
+        try:
+            self.reviewResults.append(next(self.reviewSteps))
+        except StopIteration:
+            self.reviewSteps = None
 
     def stopReview(self):
+        self.reviewSteps = None
         if self.reviewing:
             self.reviewing = False
             self.reviewToken += 1  # tells the analysis thread to stop
@@ -1337,6 +1365,7 @@ class play:
             self.menu(dt_ms)
             self.drawToast()
         elif self.reviewing:
+            self.stepReviewAnalysis()
             self.updateReviewPlayback(dt_ms)
             self.draw_board(side)
             self.drawReviewMarks()
@@ -1361,13 +1390,22 @@ class play:
         display.flip()
 
 
-def main():
+async def main_async():
+    """The game loop. It's async so the web version can hand control back to
+    the browser every frame (await asyncio.sleep(0)); on the desktop that
+    costs nothing."""
     g1 = play(True, flip=False, ai_depth=0)  # the menu sets side and AI level
     clock = time.Clock()
     while g1.running:
         dt = clock.tick(60)  # cap at 60 FPS so the loop doesn't max out a CPU core
         g1.frame(dt)
-    quit()
+        await asyncio.sleep(0)
+    if not WEB:
+        quit()
+
+
+def main():
+    asyncio.run(main_async())
 
 
 if __name__ == "__main__":

@@ -11,3 +11,6 @@ dist/
 
 # Private Python environment made by chess.sh
 .venv/
+
+# Web build output (build_web.py)
+build_web/

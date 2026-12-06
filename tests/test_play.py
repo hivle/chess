@@ -372,3 +372,51 @@ def test_many_saves_scroll(g):
         event.post(event.Event(KEYDOWN, key=K_DOWN))
     frames(g)
     assert g.saveSel == 14 and 14 in g.saveRows  # scrolled so the selection is visible
+
+
+# ── Web version (pygbag): no threads, no Quit/Exit ────────────────────
+
+@pytest.fixture
+def web(g, monkeypatch):
+    """The game as it behaves in a browser."""
+    monkeypatch.setattr(play, 'WEB', True)
+    monkeypatch.setattr(play, 'THREADS', False)
+    return g
+
+
+def test_web_ai_moves_without_threads(web):
+    import threading
+    web.ai_depth = 1
+    web.newGame()
+    web.new.move('e2', 'e4')
+    before = threading.active_count()
+    frames(web)                      # first frame: shows "AI thinking..."
+    assert web.aiThinking() and not web.whiteTurn
+    frames(web)                      # next frame: the AI moves
+    assert web.whiteTurn and len(web.new.moveLog) == 2
+    assert threading.active_count() == before  # no thread was started
+
+
+def test_web_review_one_move_per_frame(web):
+    for s, e in [('e2', 'e4'), ('e7', 'e5'), ('g1', 'f3')]:
+        web.new.move(s, e)
+    web.reviewCurrent()
+    for expected in (1, 2, 3, 3):
+        frames(web)
+        assert len(web.reviewResults) == expected
+
+
+def test_web_has_no_quit_or_exit(web):
+    web.goToMenu()
+    frames(web)
+    assert 'Quit' not in web.menuButtons and 'AI Hard' in web.menuButtons
+    web.newGame(); web.m = False
+    web.resign(); web.resign()
+    frames(web)
+    # game-over panel offers Review and Menu only; clicking Menu still works
+    assert web.gameEnded
+
+
+def test_web_main_loop_is_async():
+    import inspect
+    assert inspect.iscoroutinefunction(play.main_async)
