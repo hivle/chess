@@ -42,19 +42,19 @@ jobs:
 
       - name: Check the build
         run: |
-          ls -la build_web/chess/build/web
-          test -f build_web/chess/build/web/index.html
-          test -f build_web/chess/build/web/chess.apk
+          ls -la build_web/site
+          test -f build_web/site/index.html
+          ls build_web/site/chess_*.apk   # versioned game file, so browsers fetch the new one
 
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: build_web/chess/build/web
+          path: build_web/site
 
       - name: Keep the itch.io zip
         uses: actions/upload-artifact@v4
         with:
           name: Chess-web-itch.io.zip
-          path: build_web/chess/build/web.zip
+          path: build_web/web.zip
 
   deploy:
     if: github.event_name != 'pull_request'

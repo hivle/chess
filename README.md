@@ -8,7 +8,7 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 
 Differences from the desktop version: the AI and Game Review think between frames instead of in the background, so the AI may pause a second or two on Hard; saved games are kept in your browser; and there's no Quit button (just close the tab).
 
-To build the web version yourself: `pip install pygbag`, then `python build_web.py --serve` and open http://localhost:8000. `build_web/chess/build/web.zip` is ready to upload to itch.io.
+To build the web version yourself: `pip install pygbag`, then `python build_web.py --serve` and open http://localhost:8000. `build_web/web.zip` is ready to upload to itch.io.
 
 ## Download and play (no Python needed)
 Ready-made apps are built automatically for every update to `main`:
