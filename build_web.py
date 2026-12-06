@@ -41,6 +41,12 @@ ASSETS = ['style', 'Fonts']
 # pygbag starts the app from main.py, and needs the loop to be async
 MAIN = '''# Entry point for the web version: pygbag runs this file in the browser.
 import asyncio
+
+# pygbag only downloads the libraries it sees imported HERE, in main.py:
+# without this line pygame is never loaded in the browser ("cannot import
+# name 'display' from 'pygame' (unknown location)").
+import pygame
+
 import play
 
 asyncio.run(play.main_async())
