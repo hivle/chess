@@ -53,7 +53,17 @@ test: tests
 %.o: %.cc $(HEADERS)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+# Browser version: the engine compiled to WebAssembly plus web/index.html.
+# Needs Emscripten (em++). The result is in build/web/; serve that folder to play.
+WEB_EXPORTS = _chess_reset,_chess_piece,_chess_white_to_move,_chess_result,_chess_in_check,_chess_king,_chess_moves,_chess_move_at,_chess_move,_chess_undo
+web: $(CORE_SRC) web/web.cc web/index.html $(HEADERS)
+	mkdir -p build/web
+	em++ -std=c++17 -O2 -I. $(CORE_SRC) web/web.cc -o build/web/chess.js \
+		-sENVIRONMENT=web -sEXPORTED_FUNCTIONS=$(WEB_EXPORTS)
+	cp web/index.html build/web/
+
 clean:
 	rm -f chess chess-gui tests *.o
+	rm -rf build
 
-.PHONY: all cli gui test clean
+.PHONY: all cli gui test web clean

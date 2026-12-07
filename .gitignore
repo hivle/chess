@@ -5,3 +5,4 @@ main
 .vscode/
 .DS_Store
 tests
+build/

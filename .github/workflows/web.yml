@@ -1,0 +1,56 @@
+# Builds the browser version (the C++ engine compiled to WebAssembly) and publishes it
+# to GitHub Pages: https://<owner>.github.io/<repo>/
+#
+# One-time setup: repo Settings -> Pages -> Build and deployment -> Source:
+# "GitHub Actions". On pull requests it only builds, as a check.
+name: Web version
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Emscripten (C++ to WebAssembly compiler)
+        uses: mymindstorm/setup-emsdk@v14
+
+      - name: Build web version
+        run: make web
+
+      - name: Check the build
+        run: |
+          ls -la build/web
+          test -f build/web/index.html
+          test -f build/web/chess.js
+          test -f build/web/chess.wasm
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -2,7 +2,7 @@
 
 [![build](https://github.com/hivle/chess-cpp/actions/workflows/build.yml/badge.svg)](https://github.com/hivle/chess-cpp/actions/workflows/build.yml)
 
-A chess game written in C++ with a terminal CLI and a graphical interface (a native window on Windows, X11 on Linux).
+A chess game written in C++ with a terminal CLI, a graphical interface (a native window on Windows, X11 on Linux) and a browser version.
 
 ## Dependencies
 
@@ -71,6 +71,19 @@ The Windows window can be resized; the board scales to fit.
 | Quit | `Esc` |
 
 Click a piece to see its legal moves highlighted (green dots = free, red border = capture). Pawn promotion opens a dialog to choose the piece.
+
+### Browser
+The same engine, compiled to WebAssembly, with the board drawn by `web/index.html`.
+Every push to `main` builds it and publishes it to GitHub Pages (see `.github/workflows/web.yml`).
+
+To build it yourself you need [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
+
+```bash
+make web                               # result is in build/web/
+python3 -m http.server -d build/web    # then open http://localhost:8000
+```
+
+Click or tap to select and move. **Undo** (`Z`) and **New game** (`N`) are buttons under the board.
 
 ## Rules supported
 

@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #282828; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+         font: 600 15px "Segoe UI", system-ui, sans-serif; color: #ebebeb;
+         -webkit-user-select: none; user-select: none; }
+  canvas { display: block; touch-action: manipulation; }
+  #bar { display: flex; align-items: center; gap: 8px; height: 36px; box-sizing: border-box; padding: 0 12px; }
+  #status { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  button { font: inherit; font-size: 13px; color: #ebebeb; background: #3c3c3c; border: 1px solid #5a5a5a;
+           border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:hover { background: #505050; }
+</style>
+</head>
+<body>
+<canvas id="board" width="704" height="704"></canvas>
+<div id="bar">
+  <span id="status">Loading…</span>
+  <button id="undo" type="button" title="Z">Undo</button>
+  <button id="new" type="button" title="N">New game</button>
+</div>
+<script src="chess.js"></script>
+<script>
+// Drawing and clicking for the browser version. The rules live in the C++ engine
+// (chess.wasm); this page only asks it questions through the chess_* functions.
+(function () {
+  var LIGHT = '#f0d9b5', DARK = '#b58863', SELECTED = '#f6c83c';
+  var LAST_LIGHT = '#e1e182', LAST_DARK = '#beb450', CHECK = '#eb5046';
+  var MOVE_DOT = '#5a9650', CAPTURE = '#c83c3c', LABEL = '#bebebe';
+  var GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
+  var PROMO = ['Q', 'R', 'B', 'N'];
+
+  var canvas = document.getElementById('board');
+  var ctx = canvas.getContext('2d');
+  var bar = document.getElementById('bar');
+  var statusEl = document.getElementById('status');
+  var M = null;                 // the engine, once loaded
+  var selected = -1;            // squares are numbered row * 8 + col; -1 = none
+  var quiet = [], captures = [];
+  var lastFrom = -1, lastTo = -1;
+  var message = '';
+  var promo = null;             // { from, to } while the promotion picker is open
+  var size = 704, sq = 80, left = 32, top = 32, margin = 32;
+
+  function layout() {
+    var avail = Math.max(200, Math.min(window.innerWidth, window.innerHeight - 36));
+    var ratio = window.devicePixelRatio || 1;
+    size = Math.floor(avail);
+    canvas.style.width = canvas.style.height = size + 'px';
+    canvas.width = canvas.height = Math.round(size * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    margin = Math.max(14, Math.floor(size / 22));
+    sq = Math.floor((size - 2 * margin) / 8);
+    left = top = Math.floor((size - sq * 8) / 2);
+    bar.style.width = size + 'px';
+    draw();
+  }
+
+  function piece(s) { return String.fromCharCode(M._chess_piece(s >> 3, s & 7)); }
+  function isWhite(p) { return p !== ' ' && p === p.toUpperCase(); }
+  function clearSelection() { selected = -1; quiet = []; captures = []; }
+
+  function select(s) {
+    clearSelection();
+    selected = s;
+    var n = M._chess_moves(s >> 3, s & 7);
+    for (var i = 0; i < n; i++) {
+      var m = M._chess_move_at(i);
+      (m >= 64 ? captures : quiet).push(m & 63);
+    }
+  }
+
+  function play(from, to, letter) {
+    if (!M._chess_move(from, to, letter.charCodeAt(0))) return;
+    lastFrom = from; lastTo = to;
+    clearSelection();
+    message = '';
+  }
+
+  function statusText() {
+    if (promo) return 'Promote to: pick a piece';
+    switch (M._chess_result()) {
+      case 1: return 'Checkmate - White wins!';
+      case 2: return 'Checkmate - Black wins!';
+      case 3: return 'Draw.';
+    }
+    if (M._chess_in_check()) return 'Check!';
+    return message || (M._chess_white_to_move() ? 'White to move' : 'Black to move');
+  }
+
+  function drawPiece(p, cx, cy, px) {
+    var glyph = GLYPH[p.toUpperCase()] + '︎';   // FE0E: draw as text, never as an emoji
+    ctx.font = px + 'px "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Symbols", "DejaVu Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    var m = ctx.measureText(glyph);   // centre on the ink, not on the font's line box
+    var y = cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1.5, px / 16);
+    if (isWhite(p)) { ctx.strokeStyle = '#141414'; ctx.fillStyle = '#fff'; }
+    else            { ctx.strokeStyle = '#e8e8e8'; ctx.fillStyle = '#191919'; ctx.lineWidth /= 2; }
+    ctx.strokeText(glyph, cx, y);
+    ctx.fillText(glyph, cx, y);
+  }
+
+  function promoBox(i) {
+    return { x: left + 2 * sq + i * sq, y: top + 3.5 * sq, w: sq, h: sq };
+  }
+
+  function draw() {
+    ctx.fillStyle = '#282828';
+    ctx.fillRect(0, 0, size, size);
+    if (!M) return;
+
+    var playing = M._chess_result() === 0;
+    var check = playing && M._chess_in_check();
+    var king = M._chess_king();
+    for (var s = 0; s < 64; s++) {
+      var r = s >> 3, c = s & 7, x = left + c * sq, y = top + r * sq;
+      var light = (r + c) % 2 === 0;
+      var colour = light ? LIGHT : DARK;
+      if (s === lastFrom || s === lastTo) colour = light ? LAST_LIGHT : LAST_DARK;
+      if (s === selected) colour = SELECTED;
+      if (check && s === king) colour = CHECK;
+      ctx.fillStyle = colour;
+      ctx.fillRect(x, y, sq, sq);
+
+      if (captures.indexOf(s) >= 0) {           // capture: ring around the square's edge
+        var w = Math.max(3, sq / 14);
+        ctx.strokeStyle = CAPTURE;
+        ctx.lineWidth = w;
+        ctx.strokeRect(x + w / 2 + 1, y + w / 2 + 1, sq - w - 2, sq - w - 2);
+      }
+      var p = piece(s);
+      if (p !== ' ') drawPiece(p, x + sq / 2, y + sq / 2, sq * 0.8);
+      if (quiet.indexOf(s) >= 0) {              // quiet move: dot in the middle
+        ctx.fillStyle = MOVE_DOT;
+        ctx.beginPath();
+        ctx.arc(x + sq / 2, y + sq / 2, Math.max(4, sq / 7), 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+
+    // Rank (8..1) and file (a..h) labels in the margins
+    ctx.fillStyle = LABEL;
+    ctx.font = '600 ' + Math.max(10, Math.floor(margin * 2 / 3)) + 'px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (var i = 0; i < 8; i++) {
+      ctx.fillText(String(8 - i), left / 2, top + i * sq + sq / 2);
+      ctx.fillText('abcdefgh'[i], left + i * sq + sq / 2, top + 8 * sq + (size - top - 8 * sq) / 2);
+    }
+
+    if (promo) {                                 // promotion picker over the board
+      var first = promoBox(0), pad = sq / 6;
+      ctx.fillStyle = '#3c3c3c';
+      ctx.fillRect(first.x - pad, first.y - pad, 4 * sq + 2 * pad, sq + 2 * pad);
+      for (var k = 0; k < 4; k++) {
+        var b = promoBox(k);
+        ctx.fillStyle = k % 2 ? DARK : LIGHT;
+        ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4);
+        var letter = M._chess_white_to_move() ? PROMO[k] : PROMO[k].toLowerCase();
+        drawPiece(letter, b.x + b.w / 2, b.y + b.h / 2, sq * 0.8);
+      }
+    }
+    statusEl.textContent = statusText();
+  }
+
+  function click(mx, my) {
+    if (!M) return;
+    if (promo) {
+      for (var i = 0; i < 4; i++) {
+        var b = promoBox(i);
+        if (mx >= b.x && mx < b.x + b.w && my >= b.y && my < b.y + b.h) {
+          var move = promo;
+          promo = null;
+          play(move.from, move.to, PROMO[i]);
+          return;
+        }
+      }
+      promo = null;      // clicked elsewhere: cancel the promotion move
+      return;
+    }
+    if (M._chess_result() !== 0) return;
+    var c = Math.floor((mx - left) / sq), r = Math.floor((my - top) / sq);
+    if (r < 0 || r > 7 || c < 0 || c > 7) { clearSelection(); return; }
+    var s = r * 8 + c, p = piece(s);
+
+    if (selected >= 0 && (quiet.indexOf(s) >= 0 || captures.indexOf(s) >= 0)) {
+      var moving = piece(selected);
+      if ((moving === 'P' && r === 0) || (moving === 'p' && r === 7)) {
+        promo = { from: selected, to: s };     // ask which piece first
+        return;
+      }
+      play(selected, s, 'Q');
+    } else if (p !== ' ' && isWhite(p) === !!M._chess_white_to_move() && s !== selected) {
+      select(s);
+      message = '';
+    } else {
+      clearSelection();
+    }
+  }
+
+  function undo() {
+    if (!M || promo) return;
+    if (M._chess_undo()) {
+      clearSelection();
+      lastFrom = lastTo = -1;
+      message = 'Move undone';
+    }
+    draw();
+  }
+
+  function newGame() {
+    if (!M) return;
+    M._chess_reset();
+    clearSelection();
+    promo = null;
+    lastFrom = lastTo = -1;
+    message = '';
+    draw();
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (e.button === 2) return;
+    var box = canvas.getBoundingClientRect();
+    click((e.clientX - box.left) * size / box.width, (e.clientY - box.top) * size / box.height);
+    draw();
+  });
+  canvas.addEventListener('contextmenu', function (e) {   // right-click deselects
+    e.preventDefault();
+    if (!promo) clearSelection();
+    draw();
+  });
+  window.addEventListener('keydown', function (e) {
+    var key = e.key.toUpperCase();
+    if (promo) {
+      var i = PROMO.indexOf(key);
+      if (i >= 0) { var move = promo; promo = null; play(move.from, move.to, PROMO[i]); }
+      else if (key === 'ESCAPE') promo = null;
+      draw();
+    } else if (key === 'Z' || key === 'U') undo();
+    else if (key === 'N') newGame();
+  });
+  document.getElementById('undo').addEventListener('click', undo);
+  document.getElementById('new').addEventListener('click', newGame);
+  window.addEventListener('resize', layout);
+
+  layout();
+  Module.onRuntimeInitialized = function () { M = Module; draw(); };
+  if (Module.calledRun) { M = Module; draw(); }
+})();
+</script>
+</body>
+</html>
