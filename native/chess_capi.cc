@@ -8,21 +8,15 @@
 #include "../engine/chess.h"
 #include "search.h"
 
-// One game. The engine's Board does the rules; `meta` and `keys` shadow it move by
-// move so the search can recognise repeated positions.
+// One game. The engine's Board does the rules; `keys` remembers every position
+// so far, so the search can recognise repeated positions.
 struct ce_game {
     Board board;
-    ai::Meta meta;
-    std::vector<ai::Meta> metaHistory;   // meta before each move, for ce_revert
     std::vector<std::uint64_t> keys;     // a key per position so far; the last one is the current position
     std::atomic<bool> stop{false};
 
     ce_game() { resetShadow(); }
-    void resetShadow() {
-        meta = ai::metaFromFEN(board.toFEN());
-        metaHistory.clear();
-        keys.assign(1, ai::positionKey(board, meta));
-    }
+    void resetShadow() { keys.assign(1, ai::positionKey(board)); }
 };
 
 namespace {
@@ -121,21 +115,16 @@ int ce_move(ce_game* g, int from, int to, int promotion) {
     if (!g || !onBoard(from) || !onBoard(to)) return 0;
     try {
         char promo = promotion ? static_cast<char>(promotion) : 'q';
-        ai::Meta after = ai::metaAfter(g->board, g->meta, from, to);
         if (!g->board.move(toPosn(from), toPosn(to), promo)) return 0;
-        g->metaHistory.push_back(g->meta);
-        g->meta = after;
-        g->keys.push_back(ai::positionKey(g->board, g->meta));
+        g->keys.push_back(ai::positionKey(g->board));
         return 1;
     } catch (...) { return 0; }
 }
 
 int ce_revert(ce_game* g) {
-    if (!g || g->metaHistory.empty()) return 0;
+    if (!g || g->keys.size() < 2) return 0;
     try {
         if (!g->board.revert()) return 0;
-        g->meta = g->metaHistory.back();
-        g->metaHistory.pop_back();
         g->keys.pop_back();
         return 1;
     } catch (...) { return 0; }
@@ -172,7 +161,7 @@ int ce_search(ce_game* g, const ce_limits* limits, ce_search_result* out) {
         Board root;
         if (!root.loadFEN(g->board.toFEN())) root = g->board;
         std::vector<std::uint64_t> earlier(g->keys.begin(), g->keys.end() - 1);
-        ai::search(root, g->meta, earlier, *limits, g->stop, *out);
+        ai::search(root, earlier, *limits, g->stop, *out);
         return out->from >= 0;
     } catch (...) {
         out->from = out->to = -1;

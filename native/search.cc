@@ -248,70 +248,24 @@ int pieceIndex(char p) {  // 0..11, or -1 for an empty square
 
 }  // namespace
 
-std::uint64_t positionKey(const Board& b, const Meta& m) {
+std::uint64_t positionKey(const Board& b) {
+    const State& s = b.position();
     std::uint64_t key = 0;
     for (int i = 0; i < 64; i++) {
-        int p = pieceIndex(b.pieceAt(i / 8, i % 8));
+        int p = pieceIndex(s.board[i / 8][i % 8]);
         if (p >= 0) key ^= ZOBRIST.piece[p][i];
     }
-    if (b.sideToMove() == Color::Black) key ^= ZOBRIST.blackToMove;
-    key ^= ZOBRIST.castle[m.castle & 15];
-    if (m.epFile >= 0) key ^= ZOBRIST.epFile[m.epFile];
+    if (s.toMove == Color::Black) key ^= ZOBRIST.blackToMove;
+    int castle = (s.whiteKingside ? 1 : 0) | (s.whiteQueenside ? 2 : 0) |
+                 (s.blackKingside ? 4 : 0) | (s.blackQueenside ? 8 : 0);
+    key ^= ZOBRIST.castle[castle];
+    if (s.enPassant) key ^= ZOBRIST.epFile[s.enPassant->getCol()];
     return key;
 }
 
-Meta metaFromFEN(const std::string& fen) {
-    // Fields: pieces, side, castling, en passant, halfmove clock, move number
-    std::vector<std::string> field;
-    std::string cur;
-    for (char ch : fen) {
-        if (ch == ' ') { if (!cur.empty()) field.push_back(cur); cur.clear(); }
-        else cur += ch;
-    }
-    if (!cur.empty()) field.push_back(cur);
-    Meta m;
-    if (field.size() > 2)
-        for (char ch : field[2]) {
-            if (ch == 'K') m.castle |= 1;
-            if (ch == 'Q') m.castle |= 2;
-            if (ch == 'k') m.castle |= 4;
-            if (ch == 'q') m.castle |= 8;
-        }
-    if (field.size() > 3 && field[3].size() == 2 && field[3][0] >= 'a' && field[3][0] <= 'h')
-        m.epFile = static_cast<std::int8_t>(field[3][0] - 'a');
-    if (field.size() > 4) m.halfmove = static_cast<std::int16_t>(std::atoi(field[4].c_str()));
-    return m;
-}
-
-Meta metaAfter(const Board& b, Meta m, int from, int to) {
-    int fr = from / 8, fc = from % 8, tr = to / 8, tc = to % 8;
-    char piece = b.pieceAt(fr, fc);
-    char kind = upper(piece);
-    bool capture = b.pieceAt(tr, tc) != EMPTY || (kind == 'P' && fc != tc);
-
-    // Same rules as the engine: rights end when the king moves, or a rook leaves or is taken on its corner
-    if (piece == 'K') m.castle &= static_cast<std::uint8_t>(~3);
-    if (piece == 'k') m.castle &= static_cast<std::uint8_t>(~12);
-    for (int s : {from, to}) {
-        if (s == 63) m.castle &= static_cast<std::uint8_t>(~1);
-        if (s == 56) m.castle &= static_cast<std::uint8_t>(~2);
-        if (s == 7) m.castle &= static_cast<std::uint8_t>(~4);
-        if (s == 0) m.castle &= static_cast<std::uint8_t>(~8);
-    }
-    // En passant is possible only right after a two-square push with an enemy pawn beside it
-    m.epFile = -1;
-    if (kind == 'P' && std::abs(tr - fr) == 2) {
-        char enemyPawn = isWhite(piece) ? 'p' : 'P';
-        for (int dc : {-1, 1}) {
-            int c = tc + dc;
-            if (c >= 0 && c < 8 && b.pieceAt(tr, c) == enemyPawn) m.epFile = static_cast<std::int8_t>(fc);
-        }
-    }
-    m.halfmove = (kind == 'P' || capture) ? 0 : static_cast<std::int16_t>(m.halfmove + 1);
-    return m;
-}
-
 // -------------------------------------------------------------------- search
+// Uses the engine's fast interface: pseudoMoves() lists candidate moves, tryMove()
+// plays one (refusing it if it leaves the king in check) and revert() takes it back.
 
 namespace {
 
@@ -323,11 +277,6 @@ struct Move {
     int order = 0;      // higher = try earlier
     bool sameAs(const Move& o) const { return from == o.from && to == o.to && promo == o.promo; }
     bool quiet() const { return victim == EMPTY && promo == 0; }
-};
-
-struct Position {
-    Board board;
-    Meta meta;
 };
 
 enum Bound : std::uint8_t { NONE = 0, EXACT = 1, LOWER = 2, UPPER = 3 };
@@ -353,16 +302,19 @@ public:
         start = std::chrono::steady_clock::now();
     }
 
-    void run(const Board& rootBoard, const Meta& rootMeta, ce_search_result& out);
+    void run(const Board& rootBoard, ce_search_result& out);
 
 private:
     const ce_limits& limits;
     const std::atomic<bool>& stop;
     std::vector<std::uint64_t> keys;   // earlier game positions, then the current search path
+    std::size_t keyFloor = 0;          // positions before this index can't repeat (they precede a null move)
     std::vector<Entry> table;
     std::size_t mask = 0;
     Move killers[MAX_PLY][2];
     int history[12][64];
+    std::vector<Move> lists[MAX_PLY + 1];  // one move list per depth of the search, reused
+    std::vector<posn> targets;             // scratch space for generate()
     long long nodes = 0;
     bool aborted = false;
     std::chrono::steady_clock::time_point start;
@@ -382,55 +334,44 @@ private:
 
     // Has this position already occurred (in the game or earlier in this line)?
     // Only positions since the last capture or pawn move can repeat.
-    bool repeated(std::uint64_t key, const Meta& meta) const {
+    bool repeated(std::uint64_t key, const Board& b) const {
         int n = static_cast<int>(keys.size());
-        int back = std::min<int>(meta.halfmove, n);
+        int back = std::min<int>(b.position().halfmoveClock, n - static_cast<int>(keyFloor));
         for (int i = 2; i <= back; i += 2)
             if (keys[n - i] == key) return true;
         return false;
     }
 
-    void generate(const Position& p, std::vector<Move>& out, bool capturesOnly) const;
+    void generate(const Board& b, std::vector<Move>& out, bool capturesOnly);
     void orderMoves(std::vector<Move>& moves, const Move& ttMove, int ply) const;
-    int alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, int beta, int ply, bool allowNull);
-    int quiesce(Position& p, int alpha, int beta, int ply, int qdepth);
+    bool hasLegalMove(Board& b);
+    int alphaBeta(Board& b, std::uint64_t key, int depth, int alpha, int beta, int ply, bool allowNull);
+    int quiesce(Board& b, int alpha, int beta, int ply, int qdepth);
 
-    // Plays a move, searches the reply with `fn`, and takes the move back.
-    template <class Fn>
-    int withMove(Position& p, const Move& m, Fn fn) {
-        Meta before = p.meta;
-        Meta after = metaAfter(p.board, p.meta, m.from, m.to);
-        if (!p.board.move(sq(m.from), sq(m.to), m.promo ? m.promo : 'q')) return -INF;  // can't happen: moves are legal
-        p.meta = after;
-        int score = fn(positionKey(p.board, p.meta));
-        p.board.revert();
-        p.meta = before;
-        return score;
-    }
+    static bool play(Board& b, const Move& m) { return b.tryMove(sq(m.from), sq(m.to), m.promo ? m.promo : 'q'); }
 };
 
-void Searcher::generate(const Position& p, std::vector<Move>& out, bool capturesOnly) const {
-    const Board& b = p.board;
-    bool white = b.sideToMove() == Color::White;
-    std::vector<posn> quiet, captures;
+// Candidate moves for the side to move. Some may leave the king in check: tryMove() refuses those.
+void Searcher::generate(const Board& b, std::vector<Move>& out, bool capturesOnly) {
+    const State& s = b.position();
+    bool white = s.toMove == Color::White;
+    out.clear();
     for (int from = 0; from < 64; from++) {
-        char piece = b.pieceAt(from / 8, from % 8);
+        char piece = s.board[from / 8][from % 8];
         if (piece == EMPTY || isWhite(piece) != white) continue;
-        quiet.clear();
-        captures.clear();
-        b.legalMoves(sq(from), quiet, captures);
-        bool pawn = upper(piece) == 'P';
-        auto add = [&](const posn& to, bool capture) {
+        bool pawn = piece == 'P' || piece == 'p';
+        targets.clear();
+        b.pseudoMoves(sq(from), targets);
+        for (const posn& to : targets) {
             Move m;
             m.from = static_cast<std::int8_t>(from);
             m.to = static_cast<std::int8_t>(to.getRow() * 8 + to.getCol());
             m.piece = piece;
-            m.victim = EMPTY;
-            if (capture) {
-                char target = b.pieceAt(to.getRow(), to.getCol());
-                m.victim = target != EMPTY ? target : (white ? 'p' : 'P');  // en passant takes a pawn
-            }
-            if (pawn && (to.getRow() == 0 || to.getRow() == 7)) {
+            m.victim = s.board[to.getRow()][to.getCol()];
+            if (pawn && m.victim == EMPTY && to.getCol() != from % 8) m.victim = white ? 'p' : 'P';  // en passant
+            bool promotes = pawn && (to.getRow() == 0 || to.getRow() == 7);
+            if (capturesOnly && m.victim == EMPTY && !promotes) continue;
+            if (promotes) {
                 // In the captures-only search a queen (or the rare knight) is all that matters
                 for (char promo : std::string(capturesOnly ? "qn" : "qnrb")) {
                     m.promo = promo;
@@ -439,11 +380,6 @@ void Searcher::generate(const Position& p, std::vector<Move>& out, bool captures
             } else {
                 out.push_back(m);
             }
-        };
-        for (const posn& to : captures) add(to, true);
-        for (const posn& to : quiet) {
-            bool promotes = pawn && (to.getRow() == 0 || to.getRow() == 7);
-            if (!capturesOnly || promotes) add(to, false);
         }
     }
 }
@@ -462,26 +398,24 @@ void Searcher::orderMoves(std::vector<Move>& moves, const Move& ttMove, int ply)
     std::stable_sort(moves.begin(), moves.end(), [](const Move& a, const Move& b) { return a.order > b.order; });
 }
 
-// Score from the side to move's point of view when the game has ended here
-bool terminalScore(const Board& b, int ply, int& score) {
-    GameResult r = b.result();
-    if (r == GameResult::InProgress) return false;
-    score = r == GameResult::Draw ? 0 : -(MATE - ply);  // the side to move is the one checkmated
-    return true;
+bool Searcher::hasLegalMove(Board& b) {
+    std::vector<Move>& moves = lists[MAX_PLY];
+    generate(b, moves, false);
+    for (const Move& m : moves)
+        if (play(b, m)) { b.revert(); return true; }
+    return false;
 }
 
 // Keeps trying captures until the position is quiet, so the search never stops in
 // the middle of an exchange.
-int Searcher::quiesce(Position& p, int alpha, int beta, int ply, int qdepth) {
+int Searcher::quiesce(Board& b, int alpha, int beta, int ply, int qdepth) {
     nodes++;
     checkLimits();
     if (aborted) return 0;
-    int ended;
-    if (terminalScore(p.board, ply, ended)) return ended;
 
-    bool inCheck = p.board.inCheck(p.board.sideToMove());
-    int stand = sideSign(p.board) * evaluate(p.board);
-    if (ply >= MAX_PLY - 1 || qdepth <= 0) return stand;
+    bool inCheck = b.inCheck(b.sideToMove());
+    int stand = sideSign(b) * evaluate(b);
+    if (ply >= MAX_PLY - 1 || (qdepth <= 0 && !inCheck)) return stand;
 
     int best = -INF;
     if (!inCheck) {  // not forced to capture: the side to move may also stand still
@@ -490,35 +424,42 @@ int Searcher::quiesce(Position& p, int alpha, int beta, int ply, int qdepth) {
         best = stand;
     }
 
-    std::vector<Move> moves;
-    generate(p, moves, !inCheck);  // in check: every move, it has to get out
+    std::vector<Move>& moves = lists[ply];
+    generate(b, moves, !inCheck);  // in check: every move, it has to get out
     orderMoves(moves, Move(), ply);
-    for (const Move& m : moves) {
+    int legal = 0;
+    for (std::size_t i = 0; i < moves.size(); i++) {
+        const Move m = moves[i];
         // Even winning this piece couldn't raise alpha: skip (not when in check or promoting)
         if (!inCheck && !m.promo && stand + pieceValue(upper(m.victim)) + 200 < alpha) continue;
-        int score = withMove(p, m, [&](std::uint64_t) { return -quiesce(p, -beta, -alpha, ply + 1, qdepth - 1); });
+        if (!play(b, m)) continue;
+        legal++;
+        int score = -quiesce(b, -beta, -alpha, ply + 1, qdepth - 1);
+        b.revert();
         if (aborted) return 0;
         if (score > best) best = score;
         if (score > alpha) alpha = score;
         if (alpha >= beta) break;
     }
+    if (inCheck && legal == 0) return -(MATE - ply);  // checkmate
     return best;
 }
 
-int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, int beta, int ply, bool allowNull) {
+int Searcher::alphaBeta(Board& b, std::uint64_t key, int depth, int alpha, int beta, int ply, bool allowNull) {
     nodes++;
     checkLimits();
     if (aborted) return 0;
 
-    int ended;
-    if (terminalScore(p.board, ply, ended)) return ended;  // mate, stalemate, 50 moves, threefold, dead draw
-    if (repeated(key, p.meta)) return 0;                   // going round in circles is a draw
-
-    const Board& b = p.board;
-    Color side = b.sideToMove();
+    const State& s = b.position();
+    Color side = s.toMove;
     bool inCheck = b.inCheck(side);
+    // Draws by rule: going round in circles, or fifty moves without progress
+    // (unless this very position is checkmate, which comes first)
+    if (repeated(key, b)) return 0;
+    if (s.halfmoveClock >= 100) return (inCheck && !hasLegalMove(b)) ? -(MATE - ply) : 0;
+
     if (inCheck && ply < MAX_PLY - 8) depth++;  // never stop while in check
-    if (depth <= 0 || ply >= MAX_PLY - 1) return quiesce(p, alpha, beta, ply, 8);
+    if (depth <= 0 || ply >= MAX_PLY - 1) return quiesce(b, alpha, beta, ply, 8);
 
     // Seen this position before (by another move order)? Reuse the result.
     Entry& entry = table[key & mask];
@@ -526,11 +467,11 @@ int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, in
     if (entry.key == key && entry.bound != NONE) {
         ttMove.from = entry.from; ttMove.to = entry.to; ttMove.promo = entry.promo;
         if (entry.depth >= depth) {
-            int s = entry.score;
-            if (s > MATE_BOUND) s -= ply; else if (s < -MATE_BOUND) s += ply;  // mate distance from here
-            if (entry.bound == EXACT) return s;
-            if (entry.bound == LOWER && s >= beta) return s;
-            if (entry.bound == UPPER && s <= alpha) return s;
+            int v = entry.score;
+            if (v > MATE_BOUND) v -= ply; else if (v < -MATE_BOUND) v += ply;  // mate distance from here
+            if (entry.bound == EXACT) return v;
+            if (entry.bound == LOWER && v >= beta) return v;
+            if (entry.bound == UPPER && v <= alpha) return v;
         }
     }
 
@@ -545,61 +486,54 @@ int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, in
 
     // Null move: if we could pass and still be too good for the opponent, a real
     // move will be too. Not when in check, and not with only pawns left (zugzwang).
-    if (allowNull && !inCheck && depth >= 3 && beta < MATE_BOUND && beta > -MATE_BOUND) {
+    if (allowNull && !inCheck && depth >= 3 && beta < MATE_BOUND && beta > -MATE_BOUND && staticEval >= beta) {
         bool hasPiece = false;
         for (int i = 0; i < 64 && !hasPiece; i++) {
-            char c = b.pieceAt(i / 8, i % 8);
-            if (c != EMPTY && isWhite(c) == (side == Color::White)) {
-                char k = upper(c);
-                hasPiece = k != 'P' && k != 'K';
-            }
+            char c = s.board[i / 8][i % 8];
+            if (c != EMPTY && isWhite(c) == (side == Color::White)) hasPiece = c != 'P' && c != 'p' && c != 'K' && c != 'k';
         }
-        if (hasPiece && staticEval >= beta) {
-            // The engine has no "pass", so set the same position up with the other side to move
-            std::string fen = b.toFEN();
-            std::size_t s1 = fen.find(' '), s2 = fen.find(' ', s1 + 1), s3 = fen.find(' ', s2 + 1),
-                        s4 = fen.find(' ', s3 + 1);
-            std::string passed = fen.substr(0, s1) + (side == Color::White ? " b " : " w ") +
-                                 fen.substr(s2 + 1, s3 - s2 - 1) + " -" + fen.substr(s4);
-            Position next;
-            if (next.board.loadFEN(passed)) {
-                next.meta = p.meta;
-                next.meta.epFile = -1;
-                next.meta.halfmove = 0;  // nothing before a pass can repeat after it
-                int reduction = 2 + depth / 6;
-                keys.push_back(key);
-                int score = -alphaBeta(next, positionKey(next.board, next.meta), depth - 1 - reduction,
-                                       -beta, -beta + 1, ply + 1, false);
-                keys.pop_back();
-                if (aborted) return 0;
-                if (score >= beta) return score > MATE_BOUND ? beta : score;
-            }
+        if (hasPiece) {
+            int reduction = 2 + depth / 6;
+            b.passMove();
+            keys.push_back(key);
+            std::size_t floorBefore = keyFloor;
+            keyFloor = keys.size();  // nothing from before a pass can be "repeated" after it
+            int score = -alphaBeta(b, positionKey(b), depth - 1 - reduction, -beta, -beta + 1, ply + 1, false);
+            keyFloor = floorBefore;
+            keys.pop_back();
+            b.revert();
+            if (aborted) return 0;
+            if (score >= beta) return score > MATE_BOUND ? beta : score;
         }
     }
 
-    std::vector<Move> moves;
-    generate(p, moves, false);
-    if (moves.empty()) return inCheck ? -(MATE - ply) : 0;
+    std::vector<Move>& moves = lists[ply];
+    generate(b, moves, false);
     orderMoves(moves, ttMove, ply);
 
-    int best = -INF, alphaStart = alpha;
+    int best = -INF, alphaStart = alpha, legal = 0;
     Move bestMove;
     keys.push_back(key);
     for (std::size_t i = 0; i < moves.size(); i++) {
-        const Move& m = moves[i];
-        int score = withMove(p, m, [&](std::uint64_t childKey) {
-            if (i == 0) return -alphaBeta(p, childKey, depth - 1, -beta, -alpha, ply + 1, true);
+        const Move m = moves[i];
+        if (!play(b, m)) continue;  // would leave our king in check
+        std::uint64_t childKey = positionKey(b);
+        int score;
+        if (legal == 0) {
+            score = -alphaBeta(b, childKey, depth - 1, -beta, -alpha, ply + 1, true);
+        } else {
             // Later moves are expected to be worse: prove it cheaply with a zero-width
             // window (and less depth for late quiet moves), and look properly only if wrong.
             int reduce = 0;
-            if (depth >= 3 && i >= 3 && !inCheck && m.quiet()) reduce = 1 + (i >= 8) + (depth >= 6);
-            int s = -alphaBeta(p, childKey, depth - 1 - reduce, -alpha - 1, -alpha, ply + 1, true);
-            if (s > alpha && reduce && !aborted)
-                s = -alphaBeta(p, childKey, depth - 1, -alpha - 1, -alpha, ply + 1, true);
-            if (s > alpha && s < beta && !aborted)
-                s = -alphaBeta(p, childKey, depth - 1, -beta, -alpha, ply + 1, true);
-            return s;
-        });
+            if (depth >= 3 && legal >= 3 && !inCheck && m.quiet()) reduce = 1 + (legal >= 8) + (depth >= 6);
+            score = -alphaBeta(b, childKey, depth - 1 - reduce, -alpha - 1, -alpha, ply + 1, true);
+            if (score > alpha && reduce && !aborted)
+                score = -alphaBeta(b, childKey, depth - 1, -alpha - 1, -alpha, ply + 1, true);
+            if (score > alpha && score < beta && !aborted)
+                score = -alphaBeta(b, childKey, depth - 1, -beta, -alpha, ply + 1, true);
+        }
+        b.revert();
+        legal++;
         if (aborted) { keys.pop_back(); return 0; }
         if (score > best) { best = score; bestMove = m; }
         if (score > alpha) alpha = score;
@@ -614,6 +548,7 @@ int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, in
         }
     }
     keys.pop_back();
+    if (legal == 0) return inCheck ? -(MATE - ply) : 0;  // checkmate or stalemate
 
     int stored = best;
     if (stored > MATE_BOUND) stored += ply; else if (stored < -MATE_BOUND) stored -= ply;
@@ -625,22 +560,24 @@ int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, in
     return best;
 }
 
-void Searcher::run(const Board& rootBoard, const Meta& rootMeta, ce_search_result& out) {
-    Position p;
-    p.board = rootBoard;
-    p.meta = rootMeta;
-    int sign = sideSign(p.board);
+void Searcher::run(const Board& rootBoard, ce_search_result& out) {
+    Board b = rootBoard;
+    int sign = sideSign(b);
     out = ce_search_result();
     out.from = out.to = -1;
 
-    int ended;
-    if (terminalScore(p.board, 0, ended)) {  // game already over: report who won
-        out.score = sign * (ended == 0 ? 0 : -MATE);
+    // The legal moves at the root
+    std::vector<Move> rootMoves;
+    {
+        std::vector<Move> candidates;
+        generate(b, candidates, false);
+        for (const Move& m : candidates)
+            if (play(b, m)) { b.revert(); rootMoves.push_back(m); }
+    }
+    if (rootMoves.empty()) {  // game over: checkmate or stalemate
+        out.score = b.inCheck(b.sideToMove()) ? sign * -MATE : 0;
         return;
     }
-    std::vector<Move> rootMoves;
-    generate(p, rootMoves, false);
-    if (rootMoves.empty()) return;
 
     // Shuffle first, so equal moves come out in a different order for each seed
     std::uint64_t rng = 0x9E3779B97F4A7C15ULL ^ (static_cast<std::uint64_t>(limits.seed) * 0xD1B54A32D192ED03ULL);
@@ -651,7 +588,7 @@ void Searcher::run(const Board& rootBoard, const Meta& rootMeta, ce_search_resul
     for (std::size_t i = rootMoves.size(); i > 1; i--) std::swap(rootMoves[i - 1], rootMoves[nextRandom() % i]);
     orderMoves(rootMoves, Move(), 0);
 
-    std::uint64_t rootKey = positionKey(p.board, p.meta);
+    std::uint64_t rootKey = positionKey(b);
     int maxDepth = std::max(1, std::min(limits.max_depth > 0 ? limits.max_depth : 64, 64));
     int margin = std::max(0, limits.tie_margin);
 
@@ -663,17 +600,20 @@ void Searcher::run(const Board& rootBoard, const Meta& rootMeta, ce_search_resul
         std::vector<Scored> scored;
         int best = -INF;
         keys.push_back(rootKey);
-        for (std::size_t i = 0; i < rootMoves.size(); i++) {
-            const Move& m = rootMoves[i];
+        for (const Move& m : rootMoves) {
             // Scores within `margin` of the best are found exactly, so equal moves can be told apart
             // from worse ones; anything lower only needs to be proved lower.
             int floor = best == -INF ? -INF : best - margin - 1;
-            int score = withMove(p, m, [&](std::uint64_t childKey) {
-                if (floor == -INF) return -alphaBeta(p, childKey, depth - 1, -INF, INF, 1, true);
-                int s = -alphaBeta(p, childKey, depth - 1, -floor - 1, -floor, 1, true);
-                if (s > floor && !aborted) s = -alphaBeta(p, childKey, depth - 1, -INF, -floor, 1, true);
-                return s;
-            });
+            play(b, m);
+            std::uint64_t childKey = positionKey(b);
+            int score;
+            if (floor == -INF) {
+                score = -alphaBeta(b, childKey, depth - 1, -INF, INF, 1, true);
+            } else {
+                score = -alphaBeta(b, childKey, depth - 1, -floor - 1, -floor, 1, true);
+                if (score > floor && !aborted) score = -alphaBeta(b, childKey, depth - 1, -INF, -floor, 1, true);
+            }
+            b.revert();
             if (aborted) break;
             scored.push_back({m, score});
             if (score > best) best = score;
@@ -685,7 +625,7 @@ void Searcher::run(const Board& rootBoard, const Meta& rootMeta, ce_search_resul
         finishedBest = best;
         out.depth = depth;
         // Next time, search the best moves first
-        std::stable_sort(scored.begin(), scored.end(), [](const Scored& a, const Scored& b) { return a.score > b.score; });
+        std::stable_sort(scored.begin(), scored.end(), [](const Scored& x, const Scored& y) { return x.score > y.score; });
         for (std::size_t i = 0; i < scored.size(); i++) rootMoves[i] = scored[i].move;
 
         if (rootMoves.size() == 1 && limits.time_ms > 0) break;       // forced move: nothing to think about
@@ -700,8 +640,8 @@ void Searcher::run(const Board& rootBoard, const Meta& rootMeta, ce_search_resul
     // Choose among the moves that are (near enough) equally good. Mates are never traded for "close".
     int tolerance = std::abs(finishedBest) > MATE_BOUND ? 0 : margin;
     std::vector<Move> equal;
-    for (const Scored& s : finished)
-        if (s.score >= finishedBest - tolerance) equal.push_back(s.move);
+    for (const Scored& x : finished)
+        if (x.score >= finishedBest - tolerance) equal.push_back(x.move);
     const Move& chosen = equal[nextRandom() % equal.size()];
 
     out.from = chosen.from;
@@ -715,10 +655,10 @@ void Searcher::run(const Board& rootBoard, const Meta& rootMeta, ce_search_resul
 
 }  // namespace
 
-void search(const Board& root, const Meta& rootMeta, const std::vector<std::uint64_t>& gameKeys,
+void search(const Board& root, const std::vector<std::uint64_t>& gameKeys,
             const ce_limits& limits, const std::atomic<bool>& stop, ce_search_result& out) {
     Searcher searcher(limits, stop, gameKeys);
-    searcher.run(root, rootMeta, out);
+    searcher.run(root, out);
 }
 
 }  // namespace ai
