@@ -1,5 +1,5 @@
-# Builds the web version (pygame in the browser, via pygbag) and the lite
-# version (plain JavaScript, at .../lite/) and publishes them to GitHub Pages:
+# Builds the web version (web/: the game on an HTML5 canvas, with the C++ engine
+# as WebAssembly) and publishes it to GitHub Pages:
 # https://<owner>.github.io/<repo>/
 #
 # One-time setup: repo Settings -> Pages -> Build and deployment -> Source:
@@ -33,13 +33,20 @@ jobs:
           python-version: '3.12'
 
       - name: Install
-        run: python -m pip install pygbag==0.9.3 pygame pytest
+        run: python -m pip install pygame pytest
 
       # The tests compile the C++ engine as a desktop library the first time they
       # need it (g++ is on the runner); the browser build below compiles the
       # same code to WebAssembly.
       - name: Test
         run: python -m pytest tests -q
+
+      # The web version spaces its text with numbers measured from pygame, and
+      # reads its opening book from a generated file: both must be up to date
+      - name: Check the generated files
+        run: |
+          python make_font_metrics.py --check
+          python make_book.py --check
 
       # build_web.py compiles the C++ engine to WebAssembly with em++
       - name: Install Emscripten (C++ to WebAssembly compiler)
@@ -50,25 +57,23 @@ jobs:
 
       - name: Check the build
         run: |
-          ls -la build_web/site
+          ls -la build_web/site build_web/site/sounds
           test -f build_web/site/index.html
-          ls build_web/site/chess_*.apk   # versioned game file, so browsers fetch the new one
-          # the engine: WebAssembly module, its loader, the worker and the page bridge
+          # the engine: WebAssembly module, its loader, its JavaScript interface and the worker
           ls build_web/site/chess_engine_*.wasm build_web/site/chess_engine_worker_*.js build_web/site/chess_engine_api_*.js
-          grep -q 'chess_engine_bridge_' build_web/site/index.html
+          grep -q 'chess_engine_api_' build_web/site/index.html
 
       # Run the WebAssembly engine in Node through the same JavaScript interface the
-      # page uses: rules (legal moves, mate, undo, promotion) and a search
+      # page uses: rules (legal moves, mate, undo, promotion), the opening book and a search
       - name: Check the WebAssembly engine works
         run: node native/web/selftest.js build_web/site
 
-      # The lite version (lite/, plain JavaScript on the same engine): play it in
-      # the runner's Chrome - mate, undo, promotion, castling, a game against the AI
-      - name: Check the lite version in a browser
+      # Play the game in the runner's Chrome: menu and dial, a game against the AI
+      # with a clock, saved games, promotion, Game Review, sound, a phone-sized touch screen
+      - name: Play the web version in a browser
         run: |
-          test -f build_web/site/lite/index.html
           npm install --no-save playwright-core
-          node lite/browser_test.js build_web/site
+          node web/browser_test.js build_web/site
         env:
           CHROME_CHANNEL: chrome
 

@@ -86,8 +86,7 @@ def _grade(board: Board, ply: int, move, bestScore, best, playedScore) -> MoveRe
 
 def iter_review(moves, depth: int | None = None):
     """Grade the moves one at a time, yielding each MoveReview as it's done.
-    Lets a caller do a little work per frame (the web version can't use
-    background threads). depth: half-moves searched (default: default_depth())."""
+    depth: half-moves searched (default: default_depth())."""
     depth = default_depth() if depth is None else depth
     board = Board()
     position = ai.engine_game(board)  # follows the game move by move, so it knows its history
@@ -102,41 +101,6 @@ def iter_review(moves, depth: int | None = None):
         playedScore, _ = ai.analyse(after, depth - 1, position)
 
         yield _grade(board, ply, (start, end, promotion), bestScore, best, playedScore)
-        board.move(start, end, False, promotion)
-
-
-def iter_review_remote(moves, ask, depth: int = REVIEW_DEPTH):
-    """iter_review for an engine that answers later (the browser's Web Worker).
-
-    ask(movesSoFar, fen, depth) starts a search and returns a function that
-    gives None until the answer is there, then (score, best move or None).
-    Yields None while waiting and a MoveReview for each graded move. If the
-    worker fails (the function raises), the rest is searched on the page itself.
-    """
-    board = Board()
-    remote = True
-
-    def analyse(position: Board, played, d):
-        nonlocal remote
-        if remote:
-            try:
-                answer = ask(played, position.toFEN(), d)
-                result = answer()
-                while result is None:
-                    yield None
-                    result = answer()
-                return result
-            except Exception:
-                remote = False
-        return ai.analyse(position, d)
-
-    for ply, move in enumerate(moves):
-        start, end, promotion = move
-        bestScore, best = yield from analyse(board, moves[:ply], depth)
-        after = board.copy()
-        after.move(start, end, False, promotion)
-        playedScore, _ = yield from analyse(after, moves[:ply + 1], depth - 1)
-        yield _grade(board, ply, move, bestScore, best, playedScore)
         board.move(start, end, False, promotion)
 
 

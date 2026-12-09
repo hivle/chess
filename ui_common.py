@@ -1,5 +1,4 @@
-"""Things every screen of the game shares: where files live, whether this is
-the browser build, the pixel font, image loading."""
+"""Things every screen of the game shares: where files live, the pixel font, image loading."""
 import os
 import sys
 
@@ -8,10 +7,6 @@ from pygame import font, image, transform, Rect
 # Where the images/font are: next to this file normally, or - inside a
 # PyInstaller .exe - in the temporary folder the exe unpacks itself into
 HERE = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
-# Running in a web browser (pygbag)? There, Python can't start threads, and
-# quitting would just freeze the page.
-WEB = sys.platform == 'emscripten'
-THREADS = not WEB
 # Saved games: next to the program normally; next to the .exe / Linux app when
 # built (the unpack folder is deleted on exit); in Documents for the Mac .app,
 # since files inside an app bundle aren't meant to be written to

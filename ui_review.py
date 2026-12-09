@@ -6,9 +6,8 @@ import threading
 from pygame import draw, mouse, Rect, Surface
 from pygame.locals import SRCALPHA
 
-from ai import AIMove
 from game import Board
-from review import (review_moves, iter_review, iter_review_remote, accuracy, summary, eval_text,
+from review import (review_moves, accuracy, summary, eval_text,
                     win_percent, COLOURS, LABELS)
 
 
@@ -43,47 +42,11 @@ class ReviewMixin:
             if token == self.reviewToken:  # ignore a review that was abandoned
                 self.reviewResults.append(review)
 
-        if self.useThreads:
-            self.reviewSteps = None
-            threading.Thread(target=review_moves, args=(moves,),
-                             kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
-                             daemon=True).start()
-        else:
-            # Advanced a step per frame: searched by the engine's Web Worker,
-            # or by the page's own engine if the worker can't be used
-            self.reviewSteps = (iter_review_remote(moves, self._askEngine) if self.engineWeb.ready()
-                                else iter_review(moves))
-
-    def _askEngine(self, moves, fen, depth):
-        """Start a search in the Web Worker; returns a function that gives
-        None until the answer arrives, then (score, best move)."""
-        handle = self.engineWeb.request(moves, fen, max_depth=depth)
-        if handle is None:
-            raise RuntimeError("the engine didn't take the request")
-
-        def answer():
-            reply = self.engineWeb.poll(handle)
-            if reply is None:
-                return None
-            if not reply.get('ok'):
-                raise RuntimeError(reply.get('error', 'engine error'))
-            best = AIMove(reply['start'], reply['end'], reply['promotion']) if reply['start'] else None
-            return reply['score'], best
-        return answer
-
-    def stepReviewAnalysis(self):
-        """Browser only: move the analysis on a step this frame."""
-        if self.reviewSteps is None:
-            return
-        try:
-            graded = next(self.reviewSteps)
-            if graded is not None:  # None = still waiting for the engine
-                self.reviewResults.append(graded)
-        except StopIteration:
-            self.reviewSteps = None
+        threading.Thread(target=review_moves, args=(moves,),
+                         kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
+                         daemon=True).start()
 
     def stopReview(self):
-        self.reviewSteps = None
         if self.reviewing:
             self.reviewing = False
             self.reviewToken += 1  # tells the analysis thread to stop

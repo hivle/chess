@@ -104,7 +104,7 @@ class MenuMixin:
 
         # Main buttons, stacked up from the lower right corner
         options = [("Play AI", 'ai'), ("2 Player", '2p'),
-                   ("Saved Games", 'saves')] + ([] if self.isWeb else [("Quit", -1)])
+                   ("Saved Games", 'saves'), ("Quit", -1)]
         lineH = self.text.get_height()
         gap = min(lineH * 13 // 10, (self.height - margin * 3 - title.get_height()) // len(options))
         y = self.height - margin - lineH - gap * (len(options) - 1)

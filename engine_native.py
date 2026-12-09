@@ -71,9 +71,6 @@ def load():
     if _tried:
         return _lib
     _tried = True
-    if sys.platform == 'emscripten':
-        _error = "the browser version can't load native libraries"
-        return None
     path = library_path() or _build()
     if path is None:
         return None
