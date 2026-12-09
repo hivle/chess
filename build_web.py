@@ -40,11 +40,11 @@ def version() -> str:
 
 
 OUT = os.path.join(BUILD, f'chess_{version()}')
-CODE = ['play.py', 'ui_common.py', 'ui_menu.py', 'ui_saves.py', 'ui_review.py',
+CODE = ['play.py', 'ui_common.py', 'ui_menu.py', 'ui_saves.py', 'ui_review.py', 'ui_sound.py',
         'game.py', 'ai.py', 'review.py', 'savegames.py', 'engine_web.py']
 ENGINE_SOURCES = ['engine/chess.cc', 'engine/posn.cc', 'native/chess_capi.cc', 'native/search.cc']
 ENGINE_WEB = os.path.join(HERE, 'native', 'web')
-ASSETS = ['style', 'Fonts']
+ASSETS = ['style', 'Fonts', 'sounds']
 
 # pygbag starts the app from main.py, and needs the loop to be async
 MAIN = '''# Entry point for the web version: pygbag runs this file in the browser.

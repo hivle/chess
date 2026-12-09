@@ -125,7 +125,8 @@ class MenuMixin:
         clock = CLOCK_CHOICES[self.clockSetting]
         settings = [("Play as White" if self.side else "Play as Black", 'side'),
                     (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock'),
-                    ("Flip board: on" if self.flip else "Flip board: off", 'flip')]
+                    ("Flip board: on" if self.flip else "Flip board: off", 'flip'),
+                    ("Sound: on" if self.sounds.enabled else "Sound: off", 'sound')]
         y = self.height - margin
         mainButtons = list(self.menuButtons.values())
         for label, action in reversed(settings):
@@ -150,6 +151,9 @@ class MenuMixin:
                     self.side = not self.side
                 elif action == 'flip':
                     self.flip = not self.flip
+                elif action == 'sound':
+                    self.sounds.enabled = not self.sounds.enabled
+                    self.sounds.play('move')   # so you hear what you switched on
                 else:
                     self.clockSetting = (self.clockSetting + 1) % len(CLOCK_CHOICES)
             y = rect.y - pad // 2

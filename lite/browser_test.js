@@ -71,6 +71,9 @@ async function main() {
   check('moves are written in standard notation', (await moves()) === 'f3 e5 g4 Qh4#', await moves());
   check('the checked king is marked', await page.locator('.square.check').count() === 1);
   await shot('lite_mate');
+  const sounds = () => page.evaluate(() => window.chessLite.state.sounds.join(' '));
+  check('moves, check and the end of the game make sounds', (await sounds()).endsWith('move move move check end'), await sounds());
+  check('the page has an audio output', await page.evaluate(() => typeof (window.AudioContext || window.webkitAudioContext) === 'function'));
   await page.click('#undo');
   check('undo takes back one move', (await moves()) === 'f3 e5 g4' && /Black to move/.test(await status()));
   await page.keyboard.press('ArrowRight');
@@ -87,6 +90,13 @@ async function main() {
   for (const [from, to] of [['g8', 'f6'], ['g1', 'f3'], ['e7', 'e6'], ['e2', 'e3'], ['f8', 'e7'],
                             ['f1', 'e2'], ['e8', 'g8']]) await move(from, to);
   check('castling', (await moves()).endsWith('O-O'), await moves());
+  check('capture, promotion and castling have their own sounds',
+    /move move capture move capture move capture move promote/.test(await sounds()) && (await sounds()).endsWith('castle'), await sounds());
+  await page.click('#sound');
+  const quiet = await sounds();
+  await move('d2', 'd3');
+  check('sound can be switched off', (await sounds()) === quiet && (await page.textContent('#sound')) === 'Sound: off');
+  await page.click('#sound');
 
   // --- Against the computer ---
   await page.fill('#level', '6');

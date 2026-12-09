@@ -17,7 +17,7 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 No download, two versions:
 
 - **Full version: https://hivle.github.io/chess/** — the same pygame game as the desktop app, running in the browser with [pygbag](https://pygame-web.github.io/). The first visit downloads about 10–20 MB (Python and pygame); after that it loads faster. Saved games are kept in your browser, and there's no Quit button (just close the tab).
-- **Lite version: https://hivle.github.io/chess/lite/** — a small page in plain JavaScript that is on screen almost at once (under 300 KB in all, against 10–20 MB). Play the computer at any of the 10 levels or a 2-player game, with undo/redo, flip board and a move list. It works on a phone. It doesn't have saved games, clocks or Game Review: use the full version for those.
+- **Lite version: https://hivle.github.io/chess/lite/** — a small page in plain JavaScript that is on screen almost at once (under 300 KB in all, against 10–20 MB). Play the computer at any of the 10 levels or a 2-player game, with undo/redo, flip board, sound and a move list. It works on a phone. It doesn't have saved games, clocks or Game Review: use the full version for those.
 
 ![The lite version: a knight selected while in check, with the one square it may go to](screenshots/lite.png)
 
@@ -68,6 +68,7 @@ The AI plays a demo game against itself in the background. The game modes are in
 - **Play as White / Black** — click to switch sides. As Black, the AI plays White and moves first.
 - **Clock: off / 5 min / 10 min** — click to change the time per side.
 - **Flip board: off / on** — in a 2 Player game, turn the board after every move so whoever is to move sits at the bottom. Press **F** during a game to switch it.
+- **Sound: on / off** — the sound effects: a knock for a move, and different sounds for a capture, castling, check, promotion and the end of the game. Press **M** at any time to switch them.
 - **Play AI** — start a game against the computer at the dial's level. **2 Player** — two people at one screen.
 - **Saved Games** — your saved games (see below).
 
@@ -101,6 +102,7 @@ The analysis runs in the background and takes a second or two, so you can start 
 - **R** — resign (press twice to confirm)
 - **D** — offer a draw (the AI accepts only if it isn't doing better)
 - **S** — save the game; **L** — open your saved games
+- **M** — sound on / off
 - **Q** or **Esc** — back to the menu
 
 The buttons in the bar under the board do the same as R, D, S and L. The window can be resized, and its title shows the latest moves.
@@ -124,7 +126,8 @@ How the pieces fit:
 | `native/web/`, `engine_web.py` | The same engine in the browser, as WebAssembly: on the page for the rules, in a Web Worker for the AI |
 | `game.py` | `Board`, the class the rest of the game uses. The engine decides the rules; Python keeps the game record: undo/redo, move notation, PGN, the repetition list. |
 | `ai.py`, `review.py` | Difficulty levels and Game Review, on top of the engine's search |
-| `play.py`, `ui_*.py` | The pygame window: board and game loop in `play.py`; menu, saved games and review screens in their own files |
+| `play.py`, `ui_*.py` | The pygame window: board and game loop in `play.py`; menu, saved games, review screens and sound in their own files |
+| `sounds/`, `make_sounds.py` | The sound effects. They are generated from scratch by `make_sounds.py` (decaying tones and a little noise), so there are no outside audio files here |
 | `lite/` | The lite version: HTML, CSS and JavaScript on the same WebAssembly engine |
 
 ## The AI

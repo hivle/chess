@@ -33,7 +33,62 @@
     pendingPromotion: null,
     thinking: false,
     searchId: 0,           // goes up whenever the position changes: late answers are ignored
+    sound: true,
+    sounds: [],            // names of the sounds played, newest last (for tests)
   };
+
+  // ---------- Sound ----------
+  // Made on the spot with the browser's audio (no files): a low knock for a
+  // move, like the full version's sounds.
+
+  let audio = null;
+
+  function note(frequency, start, length, volume, endFrequency) {
+    const oscillator = audio.createOscillator();
+    const gain = audio.createGain();
+    const t = audio.currentTime + start;
+    oscillator.frequency.setValueAtTime(frequency, t);
+    if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, t + length);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(volume, t + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start(t);
+    oscillator.stop(t + length + 0.02);
+  }
+
+  const knock = (start, pitch, volume) => {
+    note(190 * pitch, start, 0.12, 0.5 * volume, 120 * pitch);
+    note(410 * pitch, start, 0.05, 0.18 * volume, 330 * pitch);
+  };
+
+  const SOUNDS = {
+    move: () => knock(0, 1, 1),
+    capture: () => { knock(0, 1.25, 1); knock(0.055, 0.85, 0.6); },
+    castle: () => { knock(0, 1, 1); knock(0.11, 1.12, 0.9); },
+    check: () => { knock(0, 1, 1); note(880, 0.05, 0.22, 0.16); note(1320, 0.05, 0.18, 0.06); },
+    promote: () => { knock(0, 1, 1); note(660, 0.06, 0.14, 0.15); note(990, 0.16, 0.25, 0.15); },
+    end: () => { note(523, 0, 0.5, 0.15); note(659, 0.16, 0.5, 0.15); note(784, 0.32, 0.8, 0.15); },
+  };
+
+  function sound(name) {
+    if (!state.sound) return;
+    state.sounds.push(name);
+    if (state.sounds.length > 20) state.sounds.shift();
+    try {
+      // Browsers only allow sound after a click or key press; by the first move there has been one
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      SOUNDS[name]();
+    } catch (error) { /* no audio here: play silently */ }
+  }
+
+  function soundForMove(san) {
+    if (/[+#]/.test(san)) return 'check';
+    if (san.includes('=')) return 'promote';
+    if (san.startsWith('O-O')) return 'castle';
+    return san.includes('x') ? 'capture' : 'move';
+  }
 
   // ---------- Reading the position ----------
 
@@ -91,6 +146,8 @@
     if (result === 1 || result === 2) san += '#';
     else if (api.inCheck(game, whiteToMove())) san += '+';
     state.moves.push({ from, to, promotion, san });
+    sound(soundForMove(san));
+    if (result !== 0) sound('end');
     return true;
   }
 
@@ -260,6 +317,8 @@
 
     $('undo').disabled = state.moves.length === 0;
     $('redo').disabled = state.redo.length === 0;
+    $('sound').textContent = state.sound ? 'Sound: on' : 'Sound: off';
+    $('sound').setAttribute('aria-pressed', String(state.sound));
     $('level-text').textContent = `${state.level} ${(LEVELS[state.level] || {}).name || ''}`;
     document.title = state.moves.length
       ? `Chess (lite) | ${state.moves.length} move${state.moves.length === 1 ? '' : 's'}` : 'Chess (lite)';
@@ -340,6 +399,12 @@
     $('undo').addEventListener('click', undo);
     $('redo').addEventListener('click', redo);
     $('flip').addEventListener('click', () => { state.flipped = !state.flipped; draw(); });
+    $('sound').addEventListener('click', () => {
+      state.sound = !state.sound;
+      remember();
+      sound('move');   // so you hear what you switched on
+      draw();
+    });
     $('level').addEventListener('input', (event) => {
       state.level = Number(event.target.value);
       remember();
@@ -358,7 +423,7 @@
   // Level and side are remembered between visits (when the browser allows it)
   function remember() {
     try {
-      localStorage.setItem('chess-lite', JSON.stringify({ level: state.level, side: $('side').value }));
+      localStorage.setItem('chess-lite', JSON.stringify({ level: state.level, side: $('side').value, sound: state.sound }));
     } catch (error) { /* private window: fine */ }
   }
 
@@ -367,6 +432,7 @@
       const saved = JSON.parse(localStorage.getItem('chess-lite') || '{}');
       if (LEVELS[saved.level]) state.level = saved.level;
       if (saved.side === 'white' || saved.side === 'black') $('side').value = saved.side;
+      if (saved.sound === false) state.sound = false;
     } catch (error) { /* nothing saved */ }
     $('level').value = state.level;
   }

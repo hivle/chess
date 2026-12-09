@@ -18,10 +18,11 @@ from ui_common import HERE, WEB, THREADS, SAVE_DIR, CLOCK_CHOICES, PixelFont, lo
 from ui_menu import MenuMixin
 from ui_saves import SavesMixin
 from ui_review import ReviewMixin
+import ui_sound
 from pygame.locals import (
     QUIT, KEYDOWN, MOUSEBUTTONDOWN, MOUSEWHEEL, VIDEORESIZE, RESIZABLE, SRCALPHA,
     K_LEFT, K_RIGHT, K_UP, K_DOWN, K_HOME, K_END, K_SPACE, K_RETURN, K_KP_ENTER,
-    K_ESCAPE, K_DELETE, K_q, K_r, K_d, K_s, K_l, K_f,
+    K_ESCAPE, K_DELETE, K_q, K_r, K_d, K_s, K_l, K_f, K_m,
 )
 
 class play(MenuMixin, SavesMixin, ReviewMixin):
@@ -41,6 +42,8 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             display.set_icon(image.load(iconPath))  # window / taskbar icon
         self.new = Board()
         self.flip = flip
+        self.sounds = ui_sound.Sounds()   # M or the menu switch turns them off
+        self.soundAt = None               # (board, moves played) the last time a sound was considered
         self.m = True            # True while the menu is showing
         self.side = side         # the colour you play (shown at the bottom)
         # The computer opponent: on or off, and its level on the dial (1-10)
@@ -348,6 +351,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.forcedResult = result
         self._clearSelection()
         self.cancelAI()
+        self.sounds.play('end')
 
     def gameOver(self, whiteWin: bool, isDraw: bool = False):
         """Kept for compatibility: end the game by checkmate or a plain draw."""
@@ -750,6 +754,9 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                 self.setLevel(self.ai_level + (1 if e.y > 0 else -1))
             elif self.m and e.type == KEYDOWN and e.key in (K_LEFT, K_RIGHT):
                 self.setLevel(self.ai_level + (1 if e.key == K_RIGHT else -1))
+            elif e.type == KEYDOWN and e.key == K_m:
+                self.sounds.enabled = not self.sounds.enabled
+                self.toast("Sound: on" if self.sounds.enabled else "Sound: off", 1500)
             elif e.type == KEYDOWN and e.key in (K_q, K_ESCAPE):
                 self.goToMenu()
             elif e.type == KEYDOWN and self.reviewing:
@@ -780,6 +787,15 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                     self.flip = not self.flip
                     self.toast("Flip board: on" if self.flip else "Flip board: off", 1500)
 
+    def moveSound(self):
+        """Play the sound of the latest move when a move has just been played
+        (or stepped to in Game Review). Taking moves back, and a board that
+        was just set up or loaded, are silent."""
+        at = (id(self.new), len(self.new.moveLog))
+        before, self.soundAt = self.soundAt, at
+        if before is not None and before[0] == at[0] and at[1] > before[1]:
+            self.sounds.play(ui_sound.for_move(self.new.moveLog[-1][2]))
+
     def frame(self, dt_ms: int = 16):
         """One frame: handle input, run the game, draw everything."""
         pressed = mouse.get_pressed()[0]
@@ -807,6 +823,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                 self.drawReviewSummary()
             self.reviewBar()
             self.drawToast()
+            self.moveSound()
         else:
             self.tickClock(dt_ms)
             self.draw_board(side)
@@ -815,6 +832,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                     self.updateAI(side)  # non-blocking: thinks in a background thread
                 else:
                     self.select(side)
+            self.moveSound()   # before the game-over check, so mate sounds like: move, then the end
             self.checkGameOver()
             if self.gameEnded:
                 self.drawGameOver()
@@ -879,6 +897,7 @@ def selftest() -> int:
 
     check("sprite sheet", os.path.isfile(os.path.join(HERE, 'style', 'pixle', 'spritesheet.png')))
     check("font", os.path.isfile(os.path.join(HERE, 'Fonts', 'ka1.ttf')))
+    check("sounds", all(os.path.isfile(os.path.join(HERE, 'sounds', n + '.ogg')) for n in ui_sound.NAMES))
     engine = game.engine
     check("C++ engine loaded", engine.available(), '' if engine.available() else f"({engine.load_error()})")
     if engine.available():

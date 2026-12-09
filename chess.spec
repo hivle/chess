@@ -19,7 +19,7 @@ binaries = [(engine, '.')]   # unpacked next to the app's other libraries (sys._
 a = Analysis(
     ['play.py'],
     binaries=binaries,
-    datas=[('style', 'style'), ('Fonts', 'Fonts')],  # images, icon and font
+    datas=[('style', 'style'), ('Fonts', 'Fonts'), ('sounds', 'sounds')],  # images, icon, font, sound effects
 )
 pyz = PYZ(a.pure)
 
