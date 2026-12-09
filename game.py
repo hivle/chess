@@ -1,21 +1,17 @@
 """The chess game: a record kept in Python on top of the C++ engine.
 
 The engine (engine/ + native/, written in C++) decides the rules: which moves
-are legal, check and mate, and what a move does to the board. On the desktop
-it is a compiled library loaded by engine_native.py; in the browser the same
-code runs as WebAssembly (engine_web.py).
+are legal, check and mate, and what a move does to the board. It is a compiled
+library loaded by engine_native.py. (The web version, web/, is this game again
+in JavaScript, on the same engine compiled to WebAssembly.)
 
 Board, below, keeps everything around that: the squares (for drawing), whose
 turn it is, undo/redo, move notation, PGN, and the list of earlier positions
 for the repetition rule.
 """
-import sys
 import threading
 
-if sys.platform == 'emscripten':
-    import engine_web as engine      # the engine in the web page
-else:
-    import engine_native as engine   # the engine as a compiled library
+import engine_native as engine   # the engine, as a compiled library
 
 # Colour constants
 EMPTY = 0

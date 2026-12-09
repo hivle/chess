@@ -11,7 +11,7 @@ import random
 import game
 from game import Board
 
-engine = game.engine  # the C++ engine: a compiled library on the desktop, WebAssembly in the browser
+engine = game.engine  # the C++ engine (engine_native.py)
 
 # The difficulty dial: levels 1 (weakest) to 10.
 #   limits: for the engine's search. max_depth = half-moves looked ahead,

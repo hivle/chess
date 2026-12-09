@@ -375,55 +375,8 @@ def test_many_saves_scroll(g):
     assert g.saveSel == 14 and 14 in g.saveRows  # scrolled so the selection is visible
 
 
-# ── Web version (pygbag): no threads, no Quit/Exit ────────────────────
 
-@pytest.fixture
-def web(g, monkeypatch):
-    """The game as it behaves in a browser."""
-    monkeypatch.setattr(play, 'WEB', True)
-    monkeypatch.setattr(play, 'THREADS', False)
-    return g
-
-
-def test_web_ai_moves_without_threads(web):
-    import threading
-    web.ai_depth = 1
-    web.newGame()
-    web.new.move('e2', 'e4')
-    before = threading.active_count()
-    frames(web)                      # first frame: shows "AI thinking..."
-    assert web.aiThinking() and not web.whiteTurn
-    frames(web)                      # next frame: the AI moves
-    assert web.whiteTurn and len(web.new.moveLog) == 2
-    assert threading.active_count() <= before  # no thread was started
-
-
-def test_web_review_one_move_per_frame(web):
-    for s, e in [('e2', 'e4'), ('e7', 'e5'), ('g1', 'f3')]:
-        web.new.move(s, e)
-    web.reviewCurrent()
-    for expected in (1, 2, 3, 3):
-        frames(web)
-        assert len(web.reviewResults) == expected
-
-
-def test_web_has_no_quit_or_exit(web):
-    web.goToMenu()
-    frames(web)
-    assert 'Quit' not in web.menuButtons and 'Play AI' in web.menuButtons
-    web.newGame(); web.m = False
-    web.resign(); web.resign()
-    frames(web)
-    # game-over panel offers Review and Menu only; clicking Menu still works
-    assert web.gameEnded
-
-
-def test_web_main_loop_is_async():
-    import inspect
-    assert inspect.iscoroutinefunction(play.main_async)
-
-
-# ── Flip board (two players) and the AI's clock in the browser ────────
+# ── Flip board (two players) ──────────────────────────────────────────
 
 def test_flip_board_follows_the_side_to_move(g):
     g.flip = True
@@ -455,158 +408,16 @@ def test_flip_setting_in_menu_and_f_key(g):
     assert not g.flip
 
 
-def test_web_ai_thinking_time_goes_on_the_ai_clock(web, monkeypatch):
-    import time as pytime
-    real = play.best_move
-    def slow(*a, **k):
-        pytime.sleep(0.4)
-        return real(*a, **k)
-    monkeypatch.setattr(play, 'best_move', slow)
-    web.clockSetting = 1; web.ai_depth = 1; web.newGame()
-    web.new.move('e2', 'e4')
-    frames(web)                # shows "AI thinking..."
-    frames(web)                # the AI thinks (0.4 s) and moves inside this frame
-    assert web.whiteTurn
-    frames(web, 1, 420)        # next frame's dt includes the search
-    assert web.timeLeft[False] < 299.7       # the AI paid for its thinking
-    assert web.timeLeft[True] > 299.9        # the player didn't
-
-
-# ── Browser: the C++ engine in a Web Worker (engine_web) ──────────────
-
-class FakeWorker:
-    """Stands in for engine_web: answers each request after a few polls."""
-
-    def __init__(self, answers, polls_before_answer=3):
-        self.answers = list(answers)
-        self.delay = polls_before_answer
-        self.requests = []
-        self.polls = {}
-
-    def ready(self):
-        return True
-
-    def request(self, moves, fen, **limits):
-        self.requests.append({'moves': list(moves), 'fen': fen, 'limits': limits})
-        self.polls[len(self.requests)] = 0
-        return len(self.requests)
-
-    def poll(self, handle):
-        self.polls[handle] += 1
-        if self.polls[handle] <= self.delay:
-            return None
-        return self.answers[(handle - 1) % len(self.answers)]
-
-
-def test_web_ai_asks_the_worker_and_keeps_drawing(web, monkeypatch):
-    worker = FakeWorker([{'ok': True, 'start': 'e7', 'end': 'e5', 'promotion': 'Q', 'score': 0}])
-    monkeypatch.setattr(play, 'engine_web', worker)
-    monkeypatch.setattr(play, 'best_move', lambda *a, **k: pytest.fail("the search should go to the worker"))
-    web.clockSetting = 1; web.ai_depth = 3; web.newGame()
-    web.new.move('e2', 'e4')
-    frames(web, 1, 16)
-    assert len(worker.requests) == 1 and web.aiThinking()
-    request = worker.requests[0]
-    assert request['moves'] == [('e2', 'e4', 'Q')] and request['fen'].split()[1] == 'b'
-    assert request['limits']['time_ms'] == play.ai.level_limits(play.ai.LEVEL_FOR_DEPTH[3])['time_ms']
-    frames(web, 2, 300)          # still waiting: frames go by and the AI's clock runs
-    assert not web.whiteTurn and web.new.moveText() == '1. e4'
-    frames(web, 2, 300)
-    assert web.whiteTurn and web.new.moveText() == '1. e4 e5'
-    assert web.timeLeft[False] < 299.5      # the AI's thinking time is on its own clock
-    assert web.timeLeft[True] > 299.5
-
-
-def test_web_ai_searches_on_the_page_if_the_worker_fails(web, monkeypatch):
-    worker = FakeWorker([{'ok': False, 'error': 'boom'}], polls_before_answer=1)
-    monkeypatch.setattr(play, 'engine_web', worker)
-    web.ai_depth = 1; web.newGame()
-    web.new.move('e2', 'e4')
-    frames(web, 6)
-    assert web.whiteTurn and len(web.new.moveLog) == 2   # the page's own engine answered instead
-
-
-def test_web_undo_while_the_worker_thinks_drops_its_answer(web, monkeypatch):
-    worker = FakeWorker([{'ok': True, 'start': 'e7', 'end': 'e5', 'promotion': 'Q', 'score': 0}])
-    monkeypatch.setattr(play, 'engine_web', worker)
-    web.ai_depth = 2; web.newGame()
-    web.new.move('e2', 'e4')
-    frames(web, 2)
-    web.undo(web.side)           # player takes the move back while the AI is thinking
-    frames(web, 8)
-    assert web.new.moveText() == '' and web.whiteTurn
-
-
-def test_web_review_is_graded_by_the_worker(web, monkeypatch):
-    # Scores for fool's mate, from White's side: before/after each of the 4 moves
-    scores = [20, -60, -60, -50, -50, -99998, -99998, -99999]
-    worker = FakeWorker([{'ok': True, 'start': 'e2', 'end': 'e4', 'promotion': 'Q', 'score': s} for s in scores],
-                        polls_before_answer=2)
-    monkeypatch.setattr(play, 'engine_web', worker)
-    for s, e in [('f2', 'f3'), ('e7', 'e5'), ('g2', 'g4'), ('d8', 'h4')]:
-        web.new.move(s, e)
-    web.reviewCurrent()
-    frames(web, 2)
-    assert web.reviewResults == []            # waiting for the first answers, not frozen
-    frames(web, 40)
-    assert len(worker.requests) == 8 and len(web.reviewResults) == 4
-    assert worker.requests[0]['moves'] == [] and len(worker.requests[7]['moves']) == 4
-    assert web.reviewResults[2].label == 'Blunder'   # 2. g4 lets Black mate
-
-
-def test_engine_web_talks_json_over_the_bridge(monkeypatch):
-    import json
-    import sys
-    import types
-    import engine_web
-
-    calls = []
-
-    class Bridge:
-        def status(self):
-            return 'ready'
-
-        def request(self, text):
-            calls.append(json.loads(text))
-            return 7
-
-        def poll(self, handle):
-            return '' if handle != 7 else json.dumps(
-                {'id': 7, 'ok': True, 'from': 12, 'to': 28, 'promotion': '', 'score': -15, 'depth': 6})
-
-    fake = types.ModuleType('platform')
-    fake.window = types.SimpleNamespace(chessEngine=Bridge())
-    monkeypatch.setitem(sys.modules, 'platform', fake)
-    monkeypatch.setattr(sys, 'platform', 'emscripten')
-    monkeypatch.setattr(engine_web, '_checked', False)
-    monkeypatch.setattr(engine_web, '_bridge', None)
-
-    assert engine_web.ready()
-    handle = engine_web.request([('e2', 'e4', 'Q')], 'some fen', max_depth=4)
-    assert handle == 7
-    assert calls == [{'moves': [[52, 36, 'q']], 'fen': 'some fen', 'limits': {'max_depth': 4}}]
-    assert engine_web.poll(99) is None
-    answer = engine_web.poll(7)
-    assert (answer['start'], answer['end'], answer['promotion'], answer['score']) == ('e7', 'e5', 'Q', -15)
-
-
-def test_engine_web_is_absent_outside_a_browser(monkeypatch):
-    import engine_web
-    monkeypatch.setattr(engine_web, '_checked', False)
-    monkeypatch.setattr(engine_web, '_bridge', None)
-    assert engine_web.status() == 'absent' and not engine_web.ready()
-    assert engine_web.request([], 'fen') is None
-
-
-def test_web_menu_switches_stay_clear_of_the_buttons(web):
-    web.goToMenu()
+def test_menu_switches_stay_clear_of_the_buttons(g):
+    g.goToMenu()
     for size in [(600, 637), (760, 760), (420, 560), (1000, 700)]:
-        web.resize(*size)
-        frames(web)
-        names = ('Play AI', '2 Player', 'Saved Games')
-        modes = [r for k, r in web.menuButtons.items() if k in names]
-        others = [r for k, r in web.menuButtons.items() if k not in names]   # 4 switches + the dial
-        assert len(others) == 5 and not any(a.colliderect(b) for a in others for b in modes), size
+        g.resize(*size)
+        frames(g)
+        names = ('Play AI', '2 Player', 'Saved Games', 'Quit')
+        modes = [r for k, r in g.menuButtons.items() if k in names]
+        others = [r for k, r in g.menuButtons.items() if k not in names]   # 4 switches + the dial
+        assert len(modes) == 4 and len(others) == 5, size
+        assert not any(a.colliderect(b) for a in others for b in modes), size
         assert all(r.top >= 0 for r in others), size   # nothing pushed off the top
 
 

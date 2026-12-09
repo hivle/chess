@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
 """Chess with a pygame window: menu, AI opponent, clock, save/load."""
-import asyncio
 import os
-import random
 import sys
 import threading
 from game import Board
 import ai
-import engine_web
-from ai import best_move, accepts_draw, AIMove
+from ai import best_move, accepts_draw
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
-# Import pygame's parts by name: "from pygame import *" leaves some of them
-# out in the browser build (pygbag), where the game then crashed on init()
 import pygame
 from pygame import display, draw, event, image, mouse, time, transform, Rect, Surface
-from ui_common import HERE, WEB, THREADS, SAVE_DIR, CLOCK_CHOICES, PixelFont, load_images, formatTime
+from ui_common import HERE, SAVE_DIR, CLOCK_CHOICES, PixelFont, load_images, formatTime
 from ui_menu import MenuMixin
 from ui_saves import SavesMixin
 from ui_review import ReviewMixin
@@ -80,8 +75,6 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.aiToken = 0
         self.aiStartedToken = None
         self.aiResults = {}
-        self.searchMs = 0  # browser: AI thinking time already charged to its clock
-        self.aiRemote = None  # browser: (token, handle) of a search running in the Web Worker
         self.caption = None
 
         # Game review: the moves under review, their grades (filled in by a
@@ -93,9 +86,8 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.reviewResultText = ''
         self.reviewPlaying = False
         self.reviewTimer = 0
-        self.reviewSteps = None  # browser: the analysis, advanced one move per frame
 
-        # Saved games: the file this game saves to, and the browser screen
+        # Saved games: the file this game saves to, and the Saved Games screen
         self.saveFile = None
         self.browsing = False
         self.saves = []          # SaveInfo list, newest first
@@ -112,24 +104,10 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.screen = display.set_mode((size, size + self._barHeight(size, size)), RESIZABLE)
         self.layout(*self.screen.get_size())
 
-    # Settings the other screens read through the game object. They resolve
-    # this module's names each time, so the browser build - and tests - change
-    # them in one place.
-    @property
-    def isWeb(self) -> bool:
-        return WEB
-
-    @property
-    def useThreads(self) -> bool:
-        return THREADS
-
+    # Where saves go, read through the game object so tests can point it elsewhere
     @property
     def saveDir(self) -> str:
         return SAVE_DIR
-
-    @property
-    def engineWeb(self):
-        return engine_web
 
     # ── Layout ────────────────────────────────────────────────────────────
 
@@ -188,26 +166,6 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         w, h = max(w, 320), max(h, 360)
         self.screen = display.set_mode((w, h), RESIZABLE)
         self.layout(w, h)
-
-    def fitBrowser(self):
-        """Browser only: keep the game exactly as big as the page it is shown in.
-
-        The resize events a browser sends can carry sizes with a different shape from the
-        page, which left grey bars beside the game. So read the page's size directly, draw
-        at that size, and stretch the canvas over the whole page."""
-        import platform
-        window = getattr(platform, 'window', None)  # only there in a real browser
-        if window is None:
-            return
-        w, h = int(window.innerWidth), int(window.innerHeight)
-        if w < 160 or h < 180:  # the page is hidden or not laid out yet
-            return
-        if (w, h) != self.screen.get_size():
-            self.screen = display.set_mode((w, h), RESIZABLE)
-            self.layout(w, h)
-        style = window.canvas.style
-        if style.width != f"{w}px" or style.height != f"{h}px":
-            style.width, style.height = f"{w}px", f"{h}px"
 
     def cell(self, col: int, row: int) -> tuple[int, int]:
         """Top-left pixel of a board cell, counted on screen (row 0 = top)."""
@@ -277,57 +235,26 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
 
     def updateAI(self, side: bool):
         """Start the AI on its turn, and play its move once the search is done.
-        On the desktop the search runs in a thread so the window keeps
-        responding. In the browser there are no threads: the engine runs in
-        a Web Worker and is asked each frame whether it has answered. If the
-        worker can't be used, the page's own engine searches on the next
-        frame (after the player's move and "AI thinking..." are on screen)."""
+        The search runs in a thread so the window keeps responding."""
         if self.ai_depth == 0 or self.whiteTurn == side:
             return
         if self.aiToken in self.aiResults:
             move = self.aiResults.pop(self.aiToken)
             self.aiResults.clear()  # drop stale results from cancelled searches
             if move:
-                # The C++ engine may choose to promote to something other than a queen
+                # The engine may choose to promote to something other than a queen
                 self.new.move(move[0], move[1], promotion=getattr(move, 'promotion', 'Q'))
             self.aiToken += 1
         elif self.aiStartedToken != self.aiToken:
             self.aiStartedToken = self.aiToken
             # Search a copy, so the real board can be drawn/undone meanwhile;
             # pass the game's moves so the AI knows about repetitions
-            if THREADS:
-                threading.Thread(target=self._aiWorker,
-                                 args=(self.new.copy(), self._moveList(), self.aiToken),
-                                 daemon=True).start()
-            elif engine_web.ready():
-                handle = engine_web.request(self._moveList(), self.new.toFEN(),
-                                            seed=random.getrandbits(32), **ai.level_limits(self.ai_level))
-                self.aiRemote = (self.aiToken, handle) if handle is not None else None
-        elif not THREADS and self.aiRemote and self.aiRemote[0] == self.aiToken:
-            # Waiting for the Web Worker; frames (and the AI's clock) keep running
-            answer = engine_web.poll(self.aiRemote[1])
-            if answer is not None:
-                self.aiRemote = None
-                if answer.get('ok'):
-                    self.aiResults[self.aiToken] = (AIMove(answer['start'], answer['end'], answer['promotion'])
-                                                    if answer['start'] else None)
-                    self.updateAI(side)  # play it right away
-                # not ok: aiRemote is cleared, so the page's own engine searches next frame
-        elif not THREADS:
-            # The whole search happens inside this frame. Charge it to the AI's
-            # clock now, while it's still the AI's turn; otherwise the next
-            # frame's long dt would come off the player's clock instead.
-            started = time.get_ticks()
-            self._aiWorker(self.new.copy(), self._moveList(), self.aiToken)
-            spent = time.get_ticks() - started
-            self.tickClock(spent)
-            self.searchMs += spent
-            if not self.gameEnded:  # the AI may just have run out of time
-                self.updateAI(side)  # play it right away
+            threading.Thread(target=self._aiWorker,
+                             args=(self.new.copy(), self._moveList(), self.aiToken),
+                             daemon=True).start()
 
     def cancelAI(self):
         self.aiToken += 1
-        self.aiRemote = None  # a late answer from the worker is simply never asked for
 
     def _isAITurn(self, side: bool) -> bool:
         return self.ai_depth > 0 and self.whiteTurn != side
@@ -599,9 +526,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             y += sub.get_height()
 
         # Buttons: review the game, back to the menu, or quit
-        buttons = [("Review", self.reviewCurrent), ("Menu", self.goToMenu)]
-        if not WEB:  # in a browser tab, "exit" would just freeze the page
-            buttons.append(("Exit", self.exit))
+        buttons = [("Review", self.reviewCurrent), ("Menu", self.goToMenu), ("Exit", self.exit)]
         padX, padY, gap = self.square // 4, self.square // 8, self.square // 4
         labels = [self.medium.render(label, False, (240, 225, 200)) for label, _ in buttons]
         widths = [s.get_width() + padX * 2 for s in labels]
@@ -745,7 +670,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         for e in event.get():
             if e.type == QUIT:
                 self.running = False
-            elif e.type == VIDEORESIZE and not WEB:  # the browser version sizes itself in fitBrowser()
+            elif e.type == VIDEORESIZE:
                 self.resize(e.w, e.h)
             elif e.type == MOUSEBUTTONDOWN and e.button == 3:
                 self._clearSelection()
@@ -814,10 +739,6 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.click = pressed and not self.mbhold  # only a new press counts
         self.mbhold = pressed
         self.handleEvents()
-        if WEB:
-            self.fitBrowser()
-        # Time the AI spent thinking inside the last frame is already on its clock
-        dt_ms, self.searchMs = max(0, dt_ms - self.searchMs), 0
         side = self.side
         if self.browsing:
             self.drawSaves()
@@ -827,7 +748,6 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             self.menu(dt_ms)
             self.drawToast()
         elif self.reviewing:
-            self.stepReviewAnalysis()
             self.updateReviewPlayback(dt_ms)
             self.draw_board(side)
             self.drawReviewMarks()
@@ -854,45 +774,14 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         display.flip()
 
 
-async def main_async():
-    """The game loop. It's async so the web version can hand control back to
-    the browser every frame (await asyncio.sleep(0)); on the desktop that
-    costs nothing."""
-    if WEB:
-        # The engine in the page (WebAssembly) may still be loading
-        for _ in range(1500):
-            if engine_web.rules_status() != 'loading':
-                break
-            await asyncio.sleep(0.02)
-        if not engine_web.available():
-            await _engineMissing(f"The chess engine did not load ({engine_web.rules_status()}).",
-                                 "Reload the page to try again.")
-            return
+def run():
+    """The game loop."""
     g1 = play(True, flip=False, ai_depth=0)  # the menu sets side and AI level
     clock = time.Clock()
     while g1.running:
         dt = clock.tick(60)  # cap at 60 FPS so the loop doesn't max out a CPU core
         g1.frame(dt)
-        await asyncio.sleep(0)
-    if not WEB:
-        pygame.quit()
-
-
-async def _engineMissing(*lines):
-    """The web page has no engine, so there is no game: say so and stop."""
-    pygame.init()
-    screen = display.set_mode((600, 637))
-    small = PixelFont(os.path.join(HERE, 'Fonts', 'ka1.ttf'), 14)
-    while True:
-        screen.fill(play.barColour)
-        for i, line in enumerate(lines):
-            text = small.render(line, False, play.barText)
-            screen.blit(text, ((600 - text.get_width()) // 2, 280 + i * 34))
-        display.flip()
-        for e in event.get():
-            if e.type == QUIT:
-                return
-        await asyncio.sleep(0.1)
+    pygame.quit()
 
 
 def selftest() -> int:
@@ -937,7 +826,7 @@ def main():
     import game
     if not game.engine.available():
         sys.exit(game.engine.load_error())
-    asyncio.run(main_async())
+    run()
 
 
 if __name__ == "__main__":
