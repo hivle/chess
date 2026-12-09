@@ -34,10 +34,17 @@ struct Uci {
     ce_game* game = ce_new();
     std::thread searching;
     bool ownBook = false;
+    bool endless = false;   // the running search has no limit of its own ("go infinite")
     std::mt19937 random{std::random_device{}()};
 
     ~Uci() {
-        finish();
+        // Leaving (quit, or the input ended): a search with a limit of its own is
+        // allowed to finish and print its move, so "go depth 6" then "quit" from a
+        // script still answers. Only an endless one has to be stopped.
+        if (searching.joinable()) {
+            if (endless) ce_stop(game);
+            searching.join();
+        }
         ce_free(game);
     }
 
@@ -108,6 +115,7 @@ struct Uci {
                 limits.time_ms = static_cast<int>(budget < 10 ? 10 : budget);
             }
         }
+        endless = infinite || (limits.time_ms == 0 && limits.max_nodes == 0 && limits.max_depth >= 64);
         searching = std::thread([this, limits] {
             ce_search_result found{};
             ce_search(game, &limits, &found);
