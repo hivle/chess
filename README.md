@@ -1,7 +1,9 @@
 # Chess
 Full-featured chess with an AI opponent: legal moves only, castling, en passant, promotion to any piece, check/checkmate, and every draw rule (stalemate, threefold repetition, fifty-move rule, insufficient material). Games save and load as standard PGN files that other chess programs can open.
 
-**New: a C++ backend.** The rules and the AI now run on my own C++ chess engine, [chess-cpp](https://github.com/hivle/chess-cpp), which lives in this repo under `engine/`. The game itself is still Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish, and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
+**A C++ backend.** The rules and the AI run on my own C++ chess engine, which started as [chess-cpp](https://github.com/hivle/chess-cpp) and now lives and is developed in this repo under `engine/`. The window, menus and saved games are Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish, and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
+
+**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second), the old Python rules and Python AI were removed so the C++ engine is the only one, the browser version uses it for the rules too, and there is a new quick-loading [lite version](#play-in-your-browser) written in JavaScript.
 
 | Playing the AI | Title screen |
 |---|---|
@@ -12,11 +14,16 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 | ![Game Review marking 3...Nf6 as a blunder, with an arrow showing the move that stops the mate](screenshots/review.png) | ![Game Review summary with accuracy and move grades](screenshots/review_summary.png) |
 
 ## Play in your browser
-**https://hivle.github.io/chess/** — no download. The same pygame game runs in the browser using [pygbag](https://pygame-web.github.io/). The first visit downloads about 10–20 MB; after that it loads faster.
+No download, two versions:
 
-In the browser the C++ engine is compiled to WebAssembly and does the AI's thinking and Game Review in a Web Worker, so the page keeps running while it thinks. The rules there are the Python ones. Other differences from the desktop version: saved games are kept in your browser, and there's no Quit button (just close the tab).
+- **Full version: https://hivle.github.io/chess/** — the same pygame game as the desktop app, running in the browser with [pygbag](https://pygame-web.github.io/). The first visit downloads about 10–20 MB (Python and pygame); after that it loads faster. Saved games are kept in your browser, and there's no Quit button (just close the tab).
+- **Lite version: https://hivle.github.io/chess/lite/** — a small page in plain JavaScript that is on screen almost at once (under 300 KB in all, against 10–20 MB). Play the computer at any of the 10 levels or a 2-player game, with undo/redo, flip board and a move list. It works on a phone. It doesn't have saved games, clocks or Game Review: use the full version for those.
 
-To build the web version yourself: `pip install pygbag`, then `python build_web.py --serve` and open http://localhost:8000. `build_web/web.zip` is ready to upload to itch.io. If [Emscripten](https://emscripten.org/)'s `em++` is installed, the build includes the engine; without it the site still works and uses the Python AI.
+![The lite version: a knight selected while in check, with the one square it may go to](screenshots/lite.png)
+
+Both run the C++ engine compiled to WebAssembly. The page asks it for the rules directly, and a second copy in a Web Worker does the AI's thinking, so the page never freezes while it thinks.
+
+To build the website yourself you need [Emscripten](https://emscripten.org/) (`em++`, to compile the engine) and `pip install pygbag`; then `python build_web.py --serve` and open http://localhost:8000 (lite version: http://localhost:8000/lite/). `build_web/web.zip` is ready to upload to itch.io.
 
 ## Download and play (no Python needed)
 Ready-made apps are built automatically for every update to `main`:
@@ -32,25 +39,25 @@ Ready-made apps are built automatically for every update to `main`:
 Version tags (e.g. `v1.0`) also publish these files on the repo's **Releases** page.
 
 ## Play from the source code
-Double-click the launcher for your system. It needs [Python 3](https://www.python.org/downloads/) and installs pygame by itself the first time:
+Double-click the launcher for your system:
 - **Windows:** `Chess.bat`
 - **Mac:** `Chess.command`
 - **Linux:** `chess.sh` (or run `./chess.sh --install` once to add Chess to your applications menu)
 
+It needs [Python 3](https://www.python.org/downloads/) and a C++ compiler (Linux: `sudo apt install g++`; Mac: `xcode-select --install`; Windows: MinGW-w64, for example from [MSYS2](https://www.msys2.org/)). The first run installs pygame and compiles the chess engine, which takes a few seconds. If you'd rather not install a compiler, use the ready-made apps above: they have the engine inside.
+
 Or from a terminal:
 ```
 pip install pygame
-python build_engine.py   # optional: compile the C++ engine (needs g++ or clang++)
 python play.py           # window version
 python play_cli.py       # terminal version (no pygame needed)
 ```
 
-Both can be started from any folder. Without the engine step everything still works, on the slower and weaker Python rules and AI.
+Both can be started from any folder, and both compile the engine by themselves the first time (`python build_engine.py` does the same by hand).
 
 ### Build the app yourself
 ```
 pip install pyinstaller pygame pillow
-python build_engine.py
 pyinstaller chess.spec --noconfirm
 ```
 The app appears in `dist/`, with the engine inside it. `Chess --selftest` checks that a finished app finds its engine. PyInstaller builds for the system it runs on, so build on Windows for the `.exe`, on a Mac for the `.app`.
@@ -84,7 +91,7 @@ Like chess.com's Game Review: after a game ends, click **Review** (or pick a gam
 - Each move gets a coloured badge; when you didn't play the best move, a green arrow shows what the AI would have played.
 - The strip along the top of the bottom bar shows who's winning.
 
-The analysis runs in the background (about 10 seconds for a 40-move game), so you can start stepping through straight away. With the C++ engine it looks 5 half-moves ahead for every move (2 with the Python fallback), so it reliably catches blunders and missed tactics, but it isn't a grandmaster. In the terminal version, type `review`.
+The analysis runs in the background and takes a second or two, so you can start stepping through straight away. It looks 5 half-moves ahead for every move, so it reliably catches blunders and missed tactics, but it isn't a grandmaster. In the terminal version, type `review`.
 
 ## Controls
 - **Left click** — select piece / move
@@ -101,21 +108,24 @@ The buttons in the bar under the board do the same as R, D, S and L. The window 
 In the terminal version, type moves like `e2e4` (add a letter to promote, e.g. `e7e8n`), or `undo`, `redo`, `moves`, `review`, `resign`, `draw`, `save`, `saves` (list your saved games), `load 2` / `delete 2` (game number 2 in that list), `help`, `quit`.
 
 ## The C++ engine
-The engine is my own, written from scratch: [chess-cpp](https://github.com/hivle/chess-cpp). It is merged into this repo under `engine/` with `git subtree` (history included, no submodule) and is not modified here. No Stockfish, no other engine, no opening book.
+The engine is my own, written from scratch. It began as a separate project, [chess-cpp](https://github.com/hivle/chess-cpp), and was merged into this repo under `engine/` with `git subtree` (history included, no submodule). It is now developed here. No Stockfish, no other engine, no opening book.
+
+There is one implementation of chess in this project, and it is this engine. The desktop apps, the terminal version, the browser version and the lite version all ask it which moves are legal, whether a king is in check, and what the computer should play. (Until recently the game also carried its original Python rules and a Python AI as a fallback; they were removed once the engine ran everywhere.)
 
 How the pieces fit:
 
 | Part | What it does |
 |---|---|
-| `engine/` | The engine: a `Board` class with the rules of chess, its own tests (`make -C engine test`, including perft move counts) |
+| `engine/` | The engine: a `Board` class with the rules of chess, and its own tests (`make -C engine test`, including perft move counts) |
 | `native/chess_capi.*` | A small C interface around `Board`, so other languages can call it |
-| `native/search.*` | The AI: evaluation and search, built on the engine's public interface |
+| `native/search.*` | The AI: evaluation and search |
 | `build_engine.py` | Compiles all of that into one shared library (`.dll` / `.so` / `.dylib`) |
 | `engine_native.py` | Loads the library into Python with `ctypes` |
-| `game.py` | `Board`, the class the rest of the game uses. It asks the engine which moves are legal, whether a king is in check, and to make each move. Python keeps the game record: undo/redo, move notation, PGN, the repetition list. |
-| `native/web/`, `engine_web.py` | The browser version: the engine as WebAssembly in a Web Worker |
-
-**Fallback.** If the library isn't there (not built, no compiler, or `CHESS_BACKEND=python`), `game.py` uses its original pure-Python rules and `ai.py` its Python search. Nothing else changes. The apps from the **Build apps** workflow have the engine inside; `python play.py` from source needs `python build_engine.py` once to get it.
+| `native/web/`, `engine_web.py` | The same engine in the browser, as WebAssembly: on the page for the rules, in a Web Worker for the AI |
+| `game.py` | `Board`, the class the rest of the game uses. The engine decides the rules; Python keeps the game record: undo/redo, move notation, PGN, the repetition list. |
+| `ai.py`, `review.py` | Difficulty levels and Game Review, on top of the engine's search |
+| `play.py`, `ui_*.py` | The pygame window: board and game loop in `play.py`; menu, saved games and review screens in their own files |
+| `lite/` | The lite version: HTML, CSS and JavaScript on the same WebAssembly engine |
 
 ## The AI
 The AI is deliberately home-made. It gives a casual player a real game, and it is far weaker than Stockfish or any serious engine.
@@ -124,27 +134,34 @@ The AI is deliberately home-made. It gives a casual player a real game, and it i
 
 **The dial.** Levels 1–5 look a fixed number of half-moves ahead (1, 1, 2, 3, 4), and the low ones choose loosely among near-equal moves so they make mistakes. Levels 6–10 think for a fixed time per move: 0.2, 0.5, 1, 2 and 4 seconds.
 
-**Measured** (`python bench_ai.py`, on one 4-core Linux machine), against the previous Python AI on its Hard setting (3 half-moves deep):
+**Speed.** About 1.2 million positions a second on one core of an ordinary Linux machine (`python bench_ai.py speed`), which takes it 9–11 half-moves deep in a second. In the browser (WebAssembly) it reaches about 950,000 a second. Two things got it there:
 
-| | Result over 10 games |
+| Version | Positions per second | Depth in 1 second |
+|---|---|---|
+| The original Python AI (removed) | about 22,000 | 3 |
+| C++ search on the engine's ordinary interface | about 250,000 | 6–9 |
+| C++ search on the engine's fast interface (now) | about 1,200,000 | 9–11 |
+
+The fast interface is a small addition to the engine for the search: it hands out candidate moves without checking each one first (`pseudoMoves`), makes a move and takes it straight back if it leaves the king in check (`tryMove`), and can pass the turn (`passMove`). The engine's perft tests run through both interfaces and must count the same positions.
+
+**Strength**, measured by playing matches (`python bench_ai.py match`):
+
+| Match | Result over 10 games |
 |---|---|
-| C++ AI, 1 second per move (level 8) | 10 – 0 |
-| C++ AI, 4 half-moves deep (level 5) | 9 – 1 |
-| C++ AI, 2 half-moves deep (level 3) | 4.5 – 5.5 |
+| Level 8 (1 second per move) vs level 5 (4 half-moves deep) | 10 – 0 |
+| Level 5 (4 half-moves deep) vs level 3 (2 half-moves deep) | 10 – 0 |
+| The current search vs the one before the fast interface, both 0.2 seconds per move (24 games) | 22.5 – 1.5 |
 
-Speed: the Python AI searches about 22,000 positions a second, the C++ AI about 250,000 (12×), which takes it 6–9 half-moves deep in a second instead of 3. Ten games is a small sample, so read these as "clearly stronger", not as exact ratings. The matches used the depth or time shown with almost no randomness; dial levels 3 and 5 search the same depth but choose a little more loosely, so they play slightly weaker than these rows.
+For scale, before it was removed the Python AI on its Hard setting (3 half-moves deep) lost 0–10 to the first C++ search at 1 second per move, and was about level with dial level 3.
 
-**Why not faster?** The search uses the engine exactly as it is, through its public interface, which checks each move's legality by copying the position. A search-specific move generator inside the engine would be several times faster; that would be a change to chess-cpp itself.
-
-**The Python AI** (`ai.py`) is still there as the fallback: the same evaluation (the C++ one was ported from it number for number, and a test checks they agree), searched 1–3 half-moves deep.
+Ten or twenty games is a small sample, so read these as "clearly stronger", not as exact ratings.
 
 ## Run Tests
 ```
 pip install pygame pytest
-python build_engine.py                              # to test the C++ engine too
-python -m pytest tests/ -v                          # uses the engine if it's built
-CHESS_BACKEND=python python -m pytest tests/ -v     # the Python fallback
-CHESS_BACKEND=native python -m pytest tests/ -v     # insist on the C++ engine
-make -C engine test                                 # the engine's own tests
+python -m pytest tests/ -v      # the game (compiles the engine first if needed)
+make -C engine test             # the engine's own tests
 ```
-The whole suite passes on both backends. It includes tests that play random games on both and compare every legal move and position, and that the C++ and Python evaluations give the same number.
+The tests need a C++ compiler, because the engine is the rules. They include playing random games and checking the game's board against the engine after every move, and the engine's move counts (perft) against known values.
+
+The website has two more checks, which the **Web version** workflow runs on every change: `node native/web/selftest.js build_web/site` runs the WebAssembly engine in Node, and `node lite/browser_test.js build_web/site` plays the lite version in a real browser (mate, undo, promotion, castling, a game against the AI).
