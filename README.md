@@ -1,9 +1,25 @@
 # Chess
 Full-featured chess with an AI opponent: legal moves only, castling, en passant, promotion to any piece, check/checkmate, and every draw rule (stalemate, threefold repetition, fifty-move rule, insufficient material). Games save and load as standard PGN files that other chess programs can open.
 
-**A C++ backend.** The rules and the AI run on my own C++ chess engine, which started as [chess-cpp](https://github.com/hivle/chess-cpp) and now lives and is developed in this repo under `engine/`. The window, menus and saved games are Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish, and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
+**Play it now: https://hivle.github.io/chess/** (no download; works on a phone).
 
-**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second) and an opening book, the old Python rules and Python AI were removed so the C++ engine is the only one, there are sound effects, and the [web version](#play-in-your-browser) was rewritten for HTML5 canvas: the same game, loading in a second instead of downloading Python first.
+**The AI plays at about 1950 Elo**, strong club-player level, on its Hard levels. That is measured over 312 games against a rated opponent ([details](#the-ai)), and there are 10 levels below it down to beginner.
+
+**What it is built with:**
+
+| Part | Technology |
+|---|---|
+| Chess engine: rules, search, opening book | C++17, written from scratch (no outside engine) |
+| Desktop app | Python and pygame, calling the engine through a C interface with `ctypes`; packaged with PyInstaller for Windows, macOS and Linux |
+| Web version | JavaScript on an HTML5 canvas; the same engine compiled to WebAssembly with Emscripten, with the AI in a Web Worker |
+| Terminal version | Python |
+| Engine interface | UCI, so it plugs into other chess programs |
+| Tests | pytest (about 250 tests), the engine's own C++ tests with perft counts, a headless-browser test of the web version |
+| Automation | GitHub Actions: builds and tests the apps on three systems, builds and deploys the website |
+
+**A C++ backend.** The rules and the AI run on my own C++ chess engine, which started as [chess-cpp](https://github.com/hivle/chess-cpp) and now lives and is developed in this repo under `engine/`. The window, menus and saved games are Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish (about 1950 Elo against well over 3000), and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
+
+**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second), an opening book and a UCI interface, and its rating was measured; the old Python rules and Python AI were removed so the C++ engine is the only one; there are sound effects; and the [web version](#play-in-your-browser) was rewritten for HTML5 canvas: the same game, loading in a second instead of downloading Python first.
 
 | Playing the AI | Title screen |
 |---|---|

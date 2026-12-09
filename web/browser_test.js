@@ -333,6 +333,16 @@ async function main() {
   }, name);
   await tap(await toPage(await cell('e2')));
   await tap(await toPage(await cell('e4')));
+  const fit = await css(() => {
+    const c = document.getElementById('canvas'), box = c.getBoundingClientRect(), a = window.chessApp;
+    const view = window.visualViewport;
+    return { box: [box.left, box.top, box.width, box.height], pixels: [c.width, c.height],
+             view: [Math.round(view.width), Math.round(view.height)], left: a.ox, right: a.width - a.ox - a.size };
+  });
+  check('on a phone the game exactly covers what you can see, board centred',
+    fit.box[0] === 0 && fit.box[1] === 0 && fit.box[2] === fit.view[0] && fit.box[3] === fit.view[1]
+    && fit.pixels[0] === fit.view[0] && fit.pixels[1] === fit.view[1] && Math.abs(fit.left - fit.right) <= 1,
+    JSON.stringify(fit));
   check('taps play moves on a touch screen', (await css(() => window.chessApp.new.moveText())) === '1. e4');
   // The space under the board on a phone: buttons for what a keyboard does, and the moves
   const panelTap = async (group, name) => tap(await toPage(await css(([g, n]) => {
