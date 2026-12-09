@@ -3,6 +3,7 @@
 
 import os
 from game import Board
+import ai
 from ai import best_move, accepts_draw
 from review import review_moves, accuracy, summary, eval_text
 import savegames as sg
@@ -77,13 +78,17 @@ def main():
     print(HELP + "\n")
 
     print("1) 2 Player")
-    print("2) AI Easy")
-    print("3) AI Medium")
-    print("4) AI Hard")
-    choice = input("Select mode [1-4]: ").strip()
-    ai_depth = {'2': 1, '3': 2, '4': 3}.get(choice, 0)
+    print("2) Play the AI")
+    choice = input("Select mode [1-2]: ").strip()
+    level = ai.DEFAULT_LEVEL   # the AI's difficulty, 1 (easiest) to 10
+    ai_depth = 0               # 0 = no AI; otherwise 1-3 = an Easy / Medium / Hard level
     humanWhite = True
-    if ai_depth > 0:
+    if choice == '2':
+        answer = input(f"AI level, 1 (easiest) to 10 (hardest) [{level}]: ").strip()
+        if answer.isdigit():
+            level = max(ai.MIN_LEVEL, min(ai.MAX_LEVEL, int(answer)))
+        ai_depth = ai.LEVELS[level]['python']
+        print(f"  Level {level} ({ai.level_name(level)})")
         humanWhite = input("Play as (w)hite or (b)lack? [w]: ").strip().lower() != 'b'
 
     board = Board()
@@ -93,8 +98,8 @@ def main():
     def names():
         if ai_depth == 0:
             return "White", "Black"
-        ai = f"Computer ({ {1: 'Easy', 2: 'Medium', 3: 'Hard'}[ai_depth] })"
-        return ("Player", ai) if humanWhite else (ai, "Player")
+        computer = f"Computer (level {level})"
+        return ("Player", computer) if humanWhite else (computer, "Player")
 
     while True:
         print(board.boardText(whiteView=humanWhite))
@@ -110,7 +115,7 @@ def main():
         # AI turn
         if not over and ai_depth > 0 and toMove != humanWhite:
             print(f"  {turn} (AI) is thinking...")
-            move = best_move(board, ai_depth)
+            move = best_move(board, level=level)
             if move is None:
                 continue  # no legal move: the game-over check above reports it
             promotion = getattr(move, 'promotion', 'Q')
@@ -154,7 +159,7 @@ def main():
                     print(f"  Exported to {arg}")
                 else:
                     saveFile = sg.save_game(HERE, board, saveFile, result, *names(),
-                                            mode=ai_depth, playerWhite=humanWhite)
+                                            mode=ai_depth, playerWhite=humanWhite, level=level)
                     print("  Saved. Type saves to see your saved games.")
             except OSError as e:
                 print(f"  Couldn't save: {e.strerror}")
@@ -190,6 +195,8 @@ def main():
                 print(f"  Couldn't load: {e}")
                 continue
             ai_depth, humanWhite = info.mode, info.playerWhite
+            if ai_depth:
+                level = info.level or ai.LEVEL_FOR_DEPTH[ai_depth]
             saveFile = info.path if info.path.startswith(sg.folder(HERE)) else None
             ended = None
             result = board.loadedResult

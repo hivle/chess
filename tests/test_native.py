@@ -313,6 +313,26 @@ def test_levels_are_ordered():
     easy, medium, hard = (ai.NATIVE_LEVELS[i] for i in (1, 2, 3))
     assert easy['max_depth'] < medium['max_depth'] < hard['max_depth']
     assert hard.get('time_ms', 0) > 0
+    # The dial: each level searches at least as deep / long as the one before,
+    # and is at most as random
+    assert sorted(ai.LEVELS) == list(range(1, 11))
+    effort = [(lv['native'].get('time_ms', 0), lv['native']['max_depth']) for lv in map(ai.LEVELS.get, range(1, 11))]
+    assert effort == sorted(effort)
+    margins = [ai.LEVELS[i]['native']['tie_margin'] for i in range(1, 11)]
+    assert margins == sorted(margins, reverse=True)
+    assert [ai.LEVELS[i]['python'] for i in range(1, 11)] == [1, 1, 1, 2, 2, 2, 3, 3, 3, 3]
+
+
+def test_best_move_at_every_dial_level():
+    with backend('native'):
+        b = Board()
+        b.move('e2', 'e4')
+        for level in (1, 2, 3, 4, 5, 6):       # the timed levels above 6 are the same code path
+            move = ai.best_move(b, level=level)
+            assert b.isLegal(*move), (level, move)
+    with backend('python'):
+        b = Board()
+        assert ai.best_move(b, level=1) is not None
 
 
 def test_python_ai_is_used_when_the_engine_is_off():

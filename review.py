@@ -71,6 +71,21 @@ def classify(drop: float, playedBest: bool) -> str:
     return "Blunder"
 
 
+def _grade(board: Board, ply: int, move, bestScore, best, playedScore) -> MoveReview:
+    """Turn the two search results for one move into its review."""
+    start, end, promotion = move
+    white = board.state["whiteTurn"]
+    san = board.notation(start, end, promotion)
+    bestSan = board.notation(best[0], best[1], getattr(best, 'promotion', 'Q')) if best else ''
+    # Winning chances from the mover's point of view, before and after
+    before = win_percent(bestScore) if white else 100 - win_percent(bestScore)
+    now = win_percent(playedScore) if white else 100 - win_percent(playedScore)
+    drop = max(0.0, before - now)
+    playedBest = (best is not None and tuple(best) == (start, end)) or drop < LABELS[0][1]
+    return MoveReview(ply, san, classify(drop, playedBest), bestScore, playedScore,
+                      best, bestSan, drop, move_accuracy(drop))
+
+
 def iter_review(moves, depth: int | None = None):
     """Grade the moves one at a time, yielding each MoveReview as it's done.
     Lets a caller do a little work per frame (the web version can't use
@@ -79,10 +94,7 @@ def iter_review(moves, depth: int | None = None):
     board = Board()
     engine = ai.native_game(board)  # follows the game move by move, so it knows its history
     for ply, (start, end, promotion) in enumerate(moves):
-        white = board.state["whiteTurn"]
         bestScore, best = ai.analyse(board, depth, engine)
-        san = board.notation(start, end, promotion)
-        bestSan = board.notation(best[0], best[1], getattr(best, 'promotion', 'Q')) if best else ''
 
         after = board.copy()
         after.move(start, end, False, promotion)
@@ -91,14 +103,42 @@ def iter_review(moves, depth: int | None = None):
             engine = None  # the engine won't play it (shouldn't happen): finish with the Python AI
         playedScore, _ = ai.analyse(after, depth - 1, engine)
 
-        # Winning chances from the mover's point of view, before and after
-        before = win_percent(bestScore) if white else 100 - win_percent(bestScore)
-        now = win_percent(playedScore) if white else 100 - win_percent(playedScore)
-        drop = max(0.0, before - now)
-        playedBest = best == (start, end) or drop < LABELS[0][1]
+        yield _grade(board, ply, (start, end, promotion), bestScore, best, playedScore)
+        board.move(start, end, False, promotion)
 
-        yield MoveReview(ply, san, classify(drop, playedBest), bestScore, playedScore,
-                         best, bestSan, drop, move_accuracy(drop))
+
+def iter_review_remote(moves, ask, depth: int = NATIVE_REVIEW_DEPTH):
+    """iter_review for an engine that answers later (the browser's Web Worker).
+
+    ask(movesSoFar, fen, depth) starts a search and returns a function that
+    gives None until the answer is there, then (score, best move or None).
+    Yields None while waiting and a MoveReview for each graded move. If the
+    engine fails (the function raises), the rest is graded by the Python AI.
+    """
+    board = Board()
+    remote = True
+
+    def analyse(position: Board, played, d):
+        nonlocal remote
+        if remote:
+            try:
+                answer = ask(played, position.toFEN(), d)
+                result = answer()
+                while result is None:
+                    yield None
+                    result = answer()
+                return result
+            except Exception:
+                remote = False
+        return ai.analyse(position, min(d, REVIEW_DEPTH))
+
+    for ply, move in enumerate(moves):
+        start, end, promotion = move
+        bestScore, best = yield from analyse(board, moves[:ply], depth)
+        after = board.copy()
+        after.move(start, end, False, promotion)
+        playedScore, _ = yield from analyse(after, moves[:ply + 1], depth - 1)
+        yield _grade(board, ply, move, bestScore, best, playedScore)
         board.move(start, end, False, promotion)
 
 

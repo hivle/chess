@@ -4,6 +4,7 @@ Each file is a normal PGN that other chess programs can open. A few extra
 headers let this game resume exactly where it left off:
   Time          when it was saved (standard PGN tag)
   Mode          "2 Player", "AI Easy", "AI Medium" or "AI Hard"
+  AILevel       the AI's difficulty on the dial, 1-10 (games against the AI)
   Player        the colour the human played against the AI ("White"/"Black")
   TimeControl   seconds per side, or "-" for no clock (standard PGN tag)
   WhiteClock / BlackClock   seconds left on each clock
@@ -91,6 +92,14 @@ class SaveInfo:
             if self.headers.get("Mode") == name:
                 return level
         return 0
+
+    @property
+    def level(self) -> int | None:
+        """The AI's dial level (1-10), or None if the save doesn't say."""
+        try:
+            return int(self.headers["AILevel"])
+        except (KeyError, ValueError):
+            return None
 
     @property
     def playerWhite(self) -> bool:
@@ -181,10 +190,12 @@ def list_saves(base: str) -> list[SaveInfo]:
 
 def save_game(base: str, board: Board, path: str | None = None, result: str | None = None,
               white: str = "White", black: str = "Black", mode: int = 0, playerWhite: bool = True,
-              timeControl: int | None = None, clocks=None) -> str:
+              timeControl: int | None = None, clocks=None, level: int | None = None) -> str:
     """Write the game to path (a new file if None) and return the path."""
     extra = {"Mode": MODES.get(mode, "2 Player"), "Player": "White" if playerWhite else "Black",
              "TimeControl": str(timeControl) if timeControl else "-"}
+    if mode and level:
+        extra["AILevel"] = str(level)
     if clocks and clocks[0] is not None:
         extra["WhiteClock"], extra["BlackClock"] = f"{clocks[0]:.1f}", f"{clocks[1]:.1f}"
     path = path or _freeName(folder(base), datetime.datetime.now())

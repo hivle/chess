@@ -17,13 +17,40 @@ try:
 except ImportError:
     engine_native = None
 
-# What each difficulty means for the C++ search. tie_margin: moves within this
-# many centipawns of the best count as equally good and one is picked at random.
-NATIVE_LEVELS = {
-    1: dict(max_depth=2, tie_margin=30),                 # Easy: looks 2 half-moves ahead
-    2: dict(max_depth=4, tie_margin=10),                 # Medium: 4 half-moves
-    3: dict(max_depth=64, time_ms=1000, tie_margin=3),   # Hard: as deep as 1 second allows
+# The difficulty dial: levels 1 (weakest) to 10.
+#   native: limits for the C++ search. max_depth = half-moves looked ahead,
+#     time_ms = thinking time per move, tie_margin = moves within this many
+#     centipawns (hundredths of a pawn) of the best count as equally good and
+#     one is picked at random - a big margin makes the low levels slip up.
+#   python: search depth for the Python AI (browser without the engine, or no library).
+# For scale: in 10-game matches against the old Python Hard, level 3 (2 half-moves)
+# scored 4.5-5.5, level 5 (4 half-moves) 9-1 and level 8 (1 second) 10-0.
+LEVELS = {
+    1:  dict(name='Easy',   python=1, native=dict(max_depth=1, tie_margin=200)),
+    2:  dict(name='Easy',   python=1, native=dict(max_depth=1, tie_margin=60)),
+    3:  dict(name='Easy',   python=1, native=dict(max_depth=2, tie_margin=30)),
+    4:  dict(name='Medium', python=2, native=dict(max_depth=3, tie_margin=15)),
+    5:  dict(name='Medium', python=2, native=dict(max_depth=4, tie_margin=10)),
+    6:  dict(name='Medium', python=2, native=dict(max_depth=64, time_ms=200, tie_margin=5)),
+    7:  dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=500, tie_margin=3)),
+    8:  dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=1000, tie_margin=3)),
+    9:  dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=2000, tie_margin=3)),
+    10: dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=4000, tie_margin=3)),
 }
+MIN_LEVEL, MAX_LEVEL, DEFAULT_LEVEL = 1, 10, 4
+# The three old settings (Easy / Medium / Hard = depth 1 / 2 / 3) as dial levels
+LEVEL_FOR_DEPTH = {1: 2, 2: 5, 3: 8}
+NATIVE_LEVELS = {depth: LEVELS[level]['native'] for depth, level in LEVEL_FOR_DEPTH.items()}
+
+
+def level_name(level: int) -> str:
+    """'Easy', 'Medium' or 'Hard' for a dial level."""
+    return LEVELS[max(MIN_LEVEL, min(MAX_LEVEL, level))]['name']
+
+
+def native_limits(level: int) -> dict:
+    """The C++ search limits for a dial level."""
+    return dict(LEVELS[max(MIN_LEVEL, min(MAX_LEVEL, level))]['native'])
 
 
 class AIMove(tuple):
@@ -472,14 +499,16 @@ def native_game(board: Board, moves=None):
 
 
 def best_move(board: Board, depth: int = 3, randomize: bool = True,
-              history: list[str] | None = None, moves=None) -> tuple[str, str] | None:
+              history: list[str] | None = None, moves=None, level: int | None = None) -> tuple[str, str] | None:
     """Find the best move for the side to move.
 
     Args:
         board: Current board state.
-        depth: Difficulty: 1 = Easy, 2 = Medium, 3 = Hard. For the Python AI it
-            is the number of half-moves searched; the C++ engine maps it to
-            NATIVE_LEVELS.
+        level: Difficulty on the dial, 1-10 (see LEVELS). When given, `depth`
+            is ignored.
+        depth: The older three-step difficulty: 1 = Easy, 2 = Medium, 3 = Hard.
+            For the Python AI it is the number of half-moves searched; the C++
+            engine maps it to dial levels 2, 5 and 8.
         randomize: pick randomly among equally good moves, for variety.
         history: (Python AI) position keys from the game so far
             (Board.positions), so the AI knows about repetitions. Defaults to
@@ -491,12 +520,18 @@ def best_move(board: Board, depth: int = 3, randomize: bool = True,
         (start, end), or None if there is no legal move. With the C++ engine it
         is an AIMove, whose .promotion says which piece a promoting pawn becomes.
     """
+    if level is not None:
+        level = max(MIN_LEVEL, min(MAX_LEVEL, level))
+        depth = LEVELS[level]['python']
     g = native_game(board, moves)
     if g is not None:
-        level = dict(NATIVE_LEVELS.get(depth) or dict(max_depth=max(1, depth * 2), tie_margin=0))
+        if level is not None:
+            limits = native_limits(level)
+        else:
+            limits = dict(NATIVE_LEVELS.get(depth) or dict(max_depth=max(1, depth * 2), tie_margin=0))
         if not randomize:
-            level['tie_margin'] = 0
-        found = g.search(seed=random.getrandbits(32) if randomize else 0, **level)
+            limits['tie_margin'] = 0
+        found = g.search(seed=random.getrandbits(32) if randomize else 0, **limits)
         if not found.found:
             return None
         return AIMove(engine_native.square_name(found.start), engine_native.square_name(found.end),

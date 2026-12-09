@@ -297,7 +297,8 @@ def test_list_shows_details(g):
     g.openSaves()
     frames(g)
     info = g.saves[0]
-    assert info.describe() == 'Player vs Computer (Hard), 2 moves'
+    assert info.describe() == 'Player vs Computer (level 8), 2 moves'  # Hard = level 8 on the dial
+    assert info.level == 8
     assert info.resultText() == 'In progress'
     assert info.saved.year >= 2024
 
@@ -394,7 +395,7 @@ def test_web_ai_moves_without_threads(web):
     assert web.aiThinking() and not web.whiteTurn
     frames(web)                      # next frame: the AI moves
     assert web.whiteTurn and len(web.new.moveLog) == 2
-    assert threading.active_count() == before  # no thread was started
+    assert threading.active_count() <= before  # no thread was started
 
 
 def test_web_review_one_move_per_frame(web):
@@ -409,7 +410,7 @@ def test_web_review_one_move_per_frame(web):
 def test_web_has_no_quit_or_exit(web):
     web.goToMenu()
     frames(web)
-    assert 'Quit' not in web.menuButtons and 'AI Hard' in web.menuButtons
+    assert 'Quit' not in web.menuButtons and 'Play AI' in web.menuButtons
     web.newGame(); web.m = False
     web.resign(); web.resign()
     frames(web)
@@ -469,3 +470,217 @@ def test_web_ai_thinking_time_goes_on_the_ai_clock(web, monkeypatch):
     frames(web, 1, 420)        # next frame's dt includes the search
     assert web.timeLeft[False] < 299.7       # the AI paid for its thinking
     assert web.timeLeft[True] > 299.9        # the player didn't
+
+
+# ── Browser: the C++ engine in a Web Worker (engine_web) ──────────────
+
+class FakeWorker:
+    """Stands in for engine_web: answers each request after a few polls."""
+
+    def __init__(self, answers, polls_before_answer=3):
+        self.answers = list(answers)
+        self.delay = polls_before_answer
+        self.requests = []
+        self.polls = {}
+
+    def ready(self):
+        return True
+
+    def request(self, moves, fen, **limits):
+        self.requests.append({'moves': list(moves), 'fen': fen, 'limits': limits})
+        self.polls[len(self.requests)] = 0
+        return len(self.requests)
+
+    def poll(self, handle):
+        self.polls[handle] += 1
+        if self.polls[handle] <= self.delay:
+            return None
+        return self.answers[(handle - 1) % len(self.answers)]
+
+
+def test_web_ai_asks_the_worker_and_keeps_drawing(web, monkeypatch):
+    worker = FakeWorker([{'ok': True, 'start': 'e7', 'end': 'e5', 'promotion': 'Q', 'score': 0}])
+    monkeypatch.setattr(play, 'engine_web', worker)
+    monkeypatch.setattr(play, 'best_move', lambda *a, **k: pytest.fail("the Python AI should not be used"))
+    web.clockSetting = 1; web.ai_depth = 3; web.newGame()
+    web.new.move('e2', 'e4')
+    frames(web, 1, 16)
+    assert len(worker.requests) == 1 and web.aiThinking()
+    request = worker.requests[0]
+    assert request['moves'] == [('e2', 'e4', 'Q')] and request['fen'].split()[1] == 'b'
+    assert request['limits']['time_ms'] == play.NATIVE_LEVELS[3]['time_ms']
+    frames(web, 2, 300)          # still waiting: frames go by and the AI's clock runs
+    assert not web.whiteTurn and web.new.moveText() == '1. e4'
+    frames(web, 2, 300)
+    assert web.whiteTurn and web.new.moveText() == '1. e4 e5'
+    assert web.timeLeft[False] < 299.5      # the AI's thinking time is on its own clock
+    assert web.timeLeft[True] > 299.5
+
+
+def test_web_ai_falls_back_to_python_if_the_worker_fails(web, monkeypatch):
+    worker = FakeWorker([{'ok': False, 'error': 'boom'}], polls_before_answer=1)
+    monkeypatch.setattr(play, 'engine_web', worker)
+    web.ai_depth = 1; web.newGame()
+    web.new.move('e2', 'e4')
+    frames(web, 6)
+    assert web.whiteTurn and len(web.new.moveLog) == 2   # the Python AI answered instead
+
+
+def test_web_undo_while_the_worker_thinks_drops_its_answer(web, monkeypatch):
+    worker = FakeWorker([{'ok': True, 'start': 'e7', 'end': 'e5', 'promotion': 'Q', 'score': 0}])
+    monkeypatch.setattr(play, 'engine_web', worker)
+    web.ai_depth = 2; web.newGame()
+    web.new.move('e2', 'e4')
+    frames(web, 2)
+    web.undo(web.side)           # player takes the move back while the AI is thinking
+    frames(web, 8)
+    assert web.new.moveText() == '' and web.whiteTurn
+
+
+def test_web_review_is_graded_by_the_worker(web, monkeypatch):
+    # Scores for fool's mate, from White's side: before/after each of the 4 moves
+    scores = [20, -60, -60, -50, -50, -99998, -99998, -99999]
+    worker = FakeWorker([{'ok': True, 'start': 'e2', 'end': 'e4', 'promotion': 'Q', 'score': s} for s in scores],
+                        polls_before_answer=2)
+    monkeypatch.setattr(play, 'engine_web', worker)
+    for s, e in [('f2', 'f3'), ('e7', 'e5'), ('g2', 'g4'), ('d8', 'h4')]:
+        web.new.move(s, e)
+    web.reviewCurrent()
+    frames(web, 2)
+    assert web.reviewResults == []            # waiting for the first answers, not frozen
+    frames(web, 40)
+    assert len(worker.requests) == 8 and len(web.reviewResults) == 4
+    assert worker.requests[0]['moves'] == [] and len(worker.requests[7]['moves']) == 4
+    assert web.reviewResults[2].label == 'Blunder'   # 2. g4 lets Black mate
+
+
+def test_engine_web_talks_json_over_the_bridge(monkeypatch):
+    import json
+    import sys
+    import types
+    import engine_web
+
+    calls = []
+
+    class Bridge:
+        def status(self):
+            return 'ready'
+
+        def request(self, text):
+            calls.append(json.loads(text))
+            return 7
+
+        def poll(self, handle):
+            return '' if handle != 7 else json.dumps(
+                {'id': 7, 'ok': True, 'from': 12, 'to': 28, 'promotion': '', 'score': -15, 'depth': 6})
+
+    fake = types.ModuleType('platform')
+    fake.window = types.SimpleNamespace(chessEngine=Bridge())
+    monkeypatch.setitem(sys.modules, 'platform', fake)
+    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    monkeypatch.setattr(engine_web, '_checked', False)
+    monkeypatch.setattr(engine_web, '_bridge', None)
+
+    assert engine_web.ready()
+    handle = engine_web.request([('e2', 'e4', 'Q')], 'some fen', max_depth=4)
+    assert handle == 7
+    assert calls == [{'moves': [[52, 36, 'q']], 'fen': 'some fen', 'limits': {'max_depth': 4}}]
+    assert engine_web.poll(99) is None
+    answer = engine_web.poll(7)
+    assert (answer['start'], answer['end'], answer['promotion'], answer['score']) == ('e7', 'e5', 'Q', -15)
+
+
+def test_engine_web_is_absent_outside_a_browser(monkeypatch):
+    import engine_web
+    monkeypatch.setattr(engine_web, '_checked', False)
+    monkeypatch.setattr(engine_web, '_bridge', None)
+    assert engine_web.status() == 'absent' and not engine_web.ready()
+    assert engine_web.request([], 'fen') is None
+
+
+def test_web_menu_switches_stay_clear_of_the_buttons(web):
+    web.goToMenu()
+    for size in [(600, 637), (760, 760), (420, 560), (1000, 700)]:
+        web.resize(*size)
+        frames(web)
+        names = ('Play AI', '2 Player', 'Saved Games')
+        modes = [r for k, r in web.menuButtons.items() if k in names]
+        others = [r for k, r in web.menuButtons.items() if k not in names]   # 3 switches + the dial
+        assert len(others) == 4 and not any(a.colliderect(b) for a in others for b in modes), size
+
+
+# ── The AI difficulty dial ────────────────────────────────────────────
+
+def test_dial_turns_by_clicking_a_mark(g):
+    g.goToMenu(); frames(g)
+    assert g.ai_level == play.ai.DEFAULT_LEVEL
+    for level in (9, 1, 6, 10):
+        click(g, *g.dialMarks[level])
+        assert g.ai_level == level
+
+
+def test_dial_turns_with_wheel_and_arrow_keys(g):
+    from pygame import event, KEYDOWN, MOUSEWHEEL, K_LEFT, K_RIGHT
+    g.goToMenu(); g.setLevel(5); frames(g)
+    event.post(event.Event(KEYDOWN, key=K_RIGHT)); frames(g)
+    assert g.ai_level == 6
+    event.post(event.Event(KEYDOWN, key=K_LEFT)); event.post(event.Event(KEYDOWN, key=K_LEFT)); frames(g)
+    assert g.ai_level == 4
+    event.post(event.Event(MOUSEWHEEL, x=0, y=1)); frames(g)
+    assert g.ai_level == 5
+    g.setLevel(10)
+    event.post(event.Event(KEYDOWN, key=K_RIGHT)); frames(g)
+    assert g.ai_level == 10          # stops at the ends
+    g.setLevel(1)
+    event.post(event.Event(MOUSEWHEEL, x=0, y=-1)); frames(g)
+    assert g.ai_level == 1
+
+
+def test_play_ai_starts_a_game_at_the_dial_level(g, monkeypatch):
+    seen = {}
+
+    def fake_best_move(board, *a, **k):
+        seen.update(k)
+        return ('e7', 'e5')
+    monkeypatch.setattr(play, 'best_move', fake_best_move)
+    g.goToMenu(); frames(g)
+    click(g, *g.dialMarks[7])
+    click(g, *g.menuButtons['Play AI'].center)
+    assert not g.m and g.aiOn and g.ai_level == 7 and g.ai_depth == 3   # level 7 counts as Hard
+    click_square(g, 'e2'); click_square(g, 'e4')
+    import time
+    for _ in range(100):
+        frames(g)
+        if g.whiteTurn:
+            break
+        time.sleep(0.01)
+    assert seen.get('level') == 7 and g.new.moveText() == '1. e4 e5'
+
+
+def test_two_player_button_turns_the_ai_off(g):
+    g.ai_depth = 3
+    g.goToMenu(); frames(g)
+    click(g, *g.menuButtons['2 Player'].center)
+    assert not g.m and not g.aiOn and g.ai_depth == 0
+    assert g.ai_level == 8           # the dial keeps its setting for next time
+
+
+def test_old_three_step_setting_maps_onto_the_dial(g):
+    for depth, level in ((1, 2), (2, 5), (3, 8)):
+        g.ai_depth = depth
+        assert g.ai_level == level and g.ai_depth == depth
+    g.setLevel(10)
+    g.ai_depth = 3                   # already a Hard level: the dial isn't moved
+    assert g.ai_level == 10
+
+
+def test_saved_game_remembers_the_level(g):
+    g.ai_depth = 2
+    g.setLevel(6)
+    g.newGame()
+    g.new.move('e2', 'e4')
+    g.save()
+    path = g.saveFile
+    g.setLevel(1); g.ai_depth = 0
+    g.load(path)
+    assert g.aiOn and g.ai_level == 6

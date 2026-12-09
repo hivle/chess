@@ -8,6 +8,10 @@
 build_web/site is a complete website: upload it anywhere that hosts static
 files (GitHub Pages does this automatically, see .github/workflows/web.yml).
 build_web/web.zip is the same thing packed for itch.io.
+
+If Emscripten's em++ is installed, the C++ engine (engine/ + native/) is also
+compiled to WebAssembly and added to the site, where it runs the AI in a Web
+Worker. Without em++ the site is still complete and uses the Python AI.
 """
 import os
 import shutil
@@ -35,7 +39,9 @@ def version() -> str:
 
 
 OUT = os.path.join(BUILD, f'chess_{version()}')
-CODE = ['play.py', 'game.py', 'ai.py', 'review.py', 'savegames.py']
+CODE = ['play.py', 'game.py', 'ai.py', 'review.py', 'savegames.py', 'engine_web.py']
+ENGINE_SOURCES = ['engine/chess.cc', 'engine/posn.cc', 'native/chess_capi.cc', 'native/search.cc']
+ENGINE_WEB = os.path.join(HERE, 'native', 'web')
 ASSETS = ['style', 'Fonts']
 
 # pygbag starts the app from main.py, and needs the loop to be async
@@ -77,9 +83,60 @@ def build(serve: bool = False):
         cmd.append('--build')
     subprocess.run(cmd + [OUT], check=True)
     # Copy the results to fixed places, whatever this build's version is
-    shutil.copytree(os.path.join(OUT, 'build', 'web'), os.path.join(BUILD, 'site'))
-    shutil.copy(os.path.join(OUT, 'build', 'web.zip'), os.path.join(BUILD, 'web.zip'))
-    print(f"\nWeb version: {os.path.join(BUILD, 'site')}")
+    site = os.path.join(BUILD, 'site')
+    shutil.copytree(os.path.join(OUT, 'build', 'web'), site)
+    if build_engine_wasm(site):
+        # web.zip was packed before the engine existed: pack the finished site again
+        shutil.make_archive(os.path.join(BUILD, 'web'), 'zip', site)
+    else:
+        shutil.copy(os.path.join(OUT, 'build', 'web.zip'), os.path.join(BUILD, 'web.zip'))
+    print(f"\nWeb version: {site}")
+
+
+def build_engine_wasm(site: str) -> bool:
+    """Compile the C++ engine to WebAssembly and wire it into the page in
+    `site`. Returns False (site untouched) when Emscripten isn't installed."""
+    emxx = shutil.which('em++')
+    if not emxx:
+        print("em++ (Emscripten) not found: the web version will use the Python AI.")
+        return False
+    v = version()
+    # Every file carries the build's version in its name, like the game package,
+    # so a browser can't mix a cached old engine with a new page.
+    engine_js = f'chess_engine_{v}.js'
+    cmd = [emxx, '-std=c++17', '-O2',
+           '-fexceptions',                       # the engine's FEN reader uses try/catch
+           *[os.path.join(HERE, s) for s in ENGINE_SOURCES],
+           '-o', os.path.join(site, engine_js),
+           '-sENVIRONMENT=worker', '-sMODULARIZE=1', '-sEXPORT_NAME=createChessEngine',
+           '-sALLOW_MEMORY_GROWTH=1',            # the search's table is 16 MB
+           '-sEXPORTED_FUNCTIONS=_malloc,_free',  # plus every CE_API function (EMSCRIPTEN_KEEPALIVE)
+           '-sEXPORTED_RUNTIME_METHODS=HEAP32,HEAPU32,stringToUTF8,UTF8ToString,lengthBytesUTF8']
+    print(' '.join(cmd))
+    subprocess.run(cmd, check=True)
+
+    names = {'chess_engine.js': engine_js,
+             'chess_engine_worker.js': f'chess_engine_worker_{v}.js',
+             'chess_engine_bridge.js': f'chess_engine_bridge_{v}.js'}
+    for source in ('chess_engine_worker.js', 'chess_engine_bridge.js'):
+        with open(os.path.join(ENGINE_WEB, source)) as f:
+            text = f.read()
+        for plain, versioned in names.items():
+            text = text.replace(f"'{plain}'", f"'{versioned}'")
+        with open(os.path.join(site, names[source]), 'w') as f:
+            f.write(text)
+
+    # Load the bridge before the page's own scripts start Python
+    index = os.path.join(site, 'index.html')
+    with open(index) as f:
+        html = f.read()
+    tag = f'<script src="{names["chess_engine_bridge.js"]}"></script>\n'
+    if '</head>' not in html:
+        raise SystemExit("build_web.py: pygbag's page has no </head> to add the engine script to")
+    with open(index, 'w') as f:
+        f.write(html.replace('</head>', tag + '</head>', 1))
+    print(f"Added the C++ engine (WebAssembly): {engine_js}")
+    return True
 
 
 if __name__ == '__main__':
