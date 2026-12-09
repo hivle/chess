@@ -10,8 +10,9 @@ files (GitHub Pages does this automatically, see .github/workflows/web.yml).
 build_web/web.zip is the same thing packed for itch.io.
 
 If Emscripten's em++ is installed, the C++ engine (engine/ + native/) is also
-compiled to WebAssembly and added to the site, where it runs the AI in a Web
-Worker. Without em++ the site is still complete and uses the Python AI.
+compiled to WebAssembly and added to the site: it decides the rules and, in a
+Web Worker, plays the AI's moves. The same build adds the lite version
+(lite/, plain JavaScript on that engine) as <site>/lite/.
 """
 import os
 import shutil
@@ -139,7 +140,34 @@ def build_engine_wasm(site: str) -> bool:
     with open(index, 'w') as f:
         f.write(html.replace('</head>', tag + '</head>', 1))
     print(f"Added the C++ engine (WebAssembly): {engine_js}")
+    build_lite(site, names, v)
     return True
+
+
+def build_lite(site: str, names: dict, v: str):
+    """Add the lite version (lite/: plain HTML and JavaScript on the same
+    engine, no Python or pygame to download) to the site as <site>/lite/."""
+    import json
+    import ai
+    source, out = os.path.join(HERE, 'lite'), os.path.join(site, 'lite')
+    os.makedirs(out)
+    with open(os.path.join(source, 'index.html')) as f:
+        html = f.read()
+    for plain in ('chess_engine.js', 'chess_engine_api.js'):
+        assert f'../{plain}"' in html, plain
+        html = html.replace(f'../{plain}"', f'../{names[plain]}"')
+    with open(os.path.join(out, 'index.html'), 'w') as f:
+        f.write(html.replace('?v=dev', f'?v={v}'))
+    for name in ('chess.js', 'style.css'):
+        shutil.copy(os.path.join(source, name), out)
+    shutil.copy(os.path.join(HERE, 'style', 'pixle', 'spritesheet.png'), out)
+    # The same difficulty levels as the full game's dial
+    config = {'worker': '../' + names['chess_engine_worker.js'], 'defaultLevel': ai.DEFAULT_LEVEL,
+              'levels': {level: {'name': entry['name'], 'limits': entry['native']}
+                         for level, entry in ai.LEVELS.items()}}
+    with open(os.path.join(out, 'config.js'), 'w') as f:
+        f.write('window.CHESS_LITE = ' + json.dumps(config) + ';\n')
+    print("Added the lite version: lite/index.html")
 
 
 if __name__ == '__main__':

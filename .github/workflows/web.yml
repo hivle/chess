@@ -1,5 +1,6 @@
-# Builds the web version (pygame in the browser, via pygbag) and publishes it
-# to GitHub Pages: https://<owner>.github.io/<repo>/
+# Builds the web version (pygame in the browser, via pygbag) and the lite
+# version (plain JavaScript, at .../lite/) and publishes them to GitHub Pages:
+# https://<owner>.github.io/<repo>/
 #
 # One-time setup: repo Settings -> Pages -> Build and deployment -> Source:
 # "GitHub Actions". On pull requests it only builds, as a check.
@@ -61,6 +62,16 @@ jobs:
       # page uses: rules (legal moves, mate, undo, promotion) and a search
       - name: Check the WebAssembly engine works
         run: node native/web/selftest.js build_web/site
+
+      # The lite version (lite/, plain JavaScript on the same engine): play it in
+      # the runner's Chrome - mate, undo, promotion, castling, a game against the AI
+      - name: Check the lite version in a browser
+        run: |
+          test -f build_web/site/lite/index.html
+          npm install --no-save playwright-core
+          node lite/browser_test.js build_web/site
+        env:
+          CHROME_CHANNEL: chrome
 
       # A wrong address under this game shows the main site's "not found" page.
       - name: Add the not-found page
