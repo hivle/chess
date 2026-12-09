@@ -1,30 +1,21 @@
-"""Chess rules and game record.
+"""The chess game: a record kept in Python on top of the C++ engine.
 
-Board has two rules backends behind one interface:
-  - 'native': the C++ engine in engine/ (loaded by engine_native.py) decides
-    which moves are legal, whether a king is in check, and makes the moves.
-    In the browser it is the same engine compiled to WebAssembly
-    (engine_web.py).
-  - 'python': the original pure-Python rules below. Used when the engine
-    isn't there, or when CHESS_BACKEND=python.
-Python always keeps the game record (undo/redo, move notation, PGN, the
-repetition list), and answers for positions the engine can't load (for
-example a test position with no kings).
+The engine (engine/ + native/, written in C++) decides the rules: which moves
+are legal, check and mate, and what a move does to the board. On the desktop
+it is a compiled library loaded by engine_native.py; in the browser the same
+code runs as WebAssembly (engine_web.py).
+
+Board, below, keeps everything around that: the squares (for drawing), whose
+turn it is, undo/redo, move notation, PGN, and the list of earlier positions
+for the repetition rule.
 """
-import os
+import sys
 import threading
 
-import sys
-
 if sys.platform == 'emscripten':
-    # In the browser the same engine is WebAssembly in the page; engine_web.Game
-    # has the methods of engine_native.Game
-    import engine_web as engine_native
+    import engine_web as engine      # the engine in the web page
 else:
-    try:
-        import engine_native
-    except ImportError:  # e.g. a build without ctypes
-        engine_native = None
+    import engine_native as engine   # the engine as a compiled library
 
 # Colour constants
 EMPTY = 0
@@ -32,51 +23,7 @@ WHITE = 1
 BLACK = 2
 OUT_OF_BOUNDS = 3
 
-# Direction constants: (file_delta, rank_delta)
-# Positive rank = toward rank 8 (white's forward), positive file = toward h-file
-UP = (0, 1)
-DOWN = (0, -1)
-LEFT = (-1, 0)
-RIGHT = (1, 0)
-UP_LEFT = (-1, 1)
-UP_RIGHT = (1, 1)
-DOWN_LEFT = (-1, -1)
-DOWN_RIGHT = (1, -1)
-
-ROOK_DIRS = [UP, DOWN, LEFT, RIGHT]
-BISHOP_DIRS = [UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT]
-ALL_DIRS = ROOK_DIRS + BISHOP_DIRS
-
-KNIGHT_JUMPS = [
-    (-2, -1), (-2, 1), (-1, -2), (-1, 2),
-    (1, -2), (1, 2), (2, -1), (2, 1)
-]
-
-
-_backend = 'python'
 _thread = threading.local()  # each thread gets its own engine game to ask
-
-
-def set_backend(name: str) -> str:
-    """Choose the rules backend: 'native', 'python' or 'auto' (native if the
-    library loads). Returns the backend now in use. Asking for 'native'
-    without the library raises RuntimeError."""
-    global _backend
-    have = engine_native is not None and engine_native.available()
-    if name == 'native' and not have:
-        why = engine_native.load_error() if engine_native else "engine_native can't be imported"
-        raise RuntimeError(f"native chess engine not available: {why}")
-    _backend = 'native' if (name == 'native' or (name == 'auto' and have)) else 'python'
-    return _backend
-
-
-def backend() -> str:
-    """'native' (C++ engine) or 'python'."""
-    return _backend
-
-
-# CHESS_BACKEND=python forces the Python rules; =native insists on the engine
-set_backend(os.environ.get('CHESS_BACKEND', 'auto').lower() or 'auto')
 
 
 def _square(name: str) -> int:
@@ -169,17 +116,16 @@ class Board:
         return f"{'/'.join(rows)} {'w' if white else 'b'} {castling or '-'} {ep} {clock} 1"
 
     def _engine(self, whiteToMove: bool | None = None):
-        """This thread's C++ engine game, set to this position - or None when
-        the Python rules should answer (backend is 'python', or the engine
-        can't load the position)."""
-        if _backend != 'native':
-            return None
-        # The engine ends the game itself on the 50-move rule; here Python does
+        """This thread's engine game, set to this position. None if the engine
+        can't load the position (for example one without both kings): there
+        are then no legal moves and nobody is in check. Raises RuntimeError
+        when there is no engine at all."""
+        # The engine ends the game itself on the 50-move rule; here Board does
         # that (isDraw), so the engine is always asked with a fresh clock.
         fen = self.toFEN(whiteToMove).rsplit(' ', 2)[0] + ' 0 1'
         game = getattr(_thread, 'game', None)
         if game is None:
-            game = _thread.game = engine_native.Game()
+            game = _thread.game = engine.Game()
             _thread.fen = None
         if _thread.fen != fen:
             _thread.fen = fen if game.set_fen(fen) else None
@@ -219,9 +165,8 @@ class Board:
             text += ('x' if self.colour(end) != EMPTY else '') + end
         if suffix:
             temp = self.copy()
-            temp.move(start, end, False, promotion)
             them = not (self.colour(start) == WHITE)
-            if temp.inCheck(them):
+            if temp.move(start, end, False, promotion) and temp.inCheck(them):
                 text += '+' if temp._hasLegalMove(them) else '#'
         return text
 
@@ -320,18 +265,6 @@ class Board:
         result += "   ---------------------------------\n    " + "   ".join(files) + "\n"
         return result
 
-    def isEnemy(self, squareOne: str, squareTwo: str) -> bool:
-        pieceOne = self.name(squareOne)
-        pieceTwo = self.name(squareTwo)
-        # En passant marker counts as enemy only for pawns
-        if pieceOne == 'X' or pieceTwo == 'X':
-            return pieceOne in ('P', 'p') or pieceTwo in ('P', 'p')
-        elif pieceOne in self._whitePieces:
-            return pieceTwo in self._blackPieces
-        elif pieceTwo in self._whitePieces:
-            return pieceOne in self._blackPieces
-        return False
-
     def listPos(self, square: str) -> tuple[int, int]:
         """Translate chess coordinates (e.g. 'e4') to board indexes (row, col)."""
         row = ord('8') - ord(square[1])
@@ -379,46 +312,43 @@ class Board:
         return len(square) == 2 and 'a' <= square[0] <= 'h' and '1' <= square[1] <= '8'
 
     def isLegal(self, start: str, end: str) -> bool:
-        """True if start->end is a fully legal move for the side to move."""
+        """True if start->end is a legal move for the side to move."""
         if not (self.onBoard(start) and self.onBoard(end)):
             return False
         if self.colour(start) != (WHITE if self.state["whiteTurn"] else BLACK):
             return False
-        engine = self._engine()
-        if engine is not None:
-            quiet, captures = engine.legal_from(_square(start))
-            return _square(end) in quiet or _square(end) in captures
-        empty, attacks = self.legal(start)
-        if end not in empty and end not in attacks:
+        game = self._engine()
+        if game is None:
             return False
-        temp = self.copy()
-        temp.move(start, end, False)
-        return not temp.inCheck(self.state["whiteTurn"])
+        quiet, captures = game.legal_from(_square(start))
+        return _square(end) in quiet or _square(end) in captures
 
     def move(self, start: str, end: str, test: bool = True, promotion: str = 'Q') -> bool:
-        """Execute a move. promotion is the piece a pawn becomes on the last rank
-        ('Q', 'R', 'B' or 'N'; queen by default).
-        If test=True, reject anything that isn't a legal move
-        (wrong side, impossible for the piece, or leaves own king in check).
-        test=False skips validation - for the AI and internal look-ahead,
-        which only feed it moves from legal()."""
-        if test and not self.isLegal(start, end):
+        """Play a move. promotion is the piece a pawn becomes on the last rank
+        ('Q', 'R', 'B' or 'N'; queen by default). Returns False, changing
+        nothing, if the move isn't legal.
+        test=False skips the check up front, for callers that already know
+        the move is legal (replaying a game, moves from legalMoves()); the
+        engine still refuses anything illegal."""
+        if not (self.onBoard(start) and self.onBoard(end)):
             return False
+        if self.recording or test:
+            # A recorded move is written down before it is played, so it has
+            # to be known to be legal first
+            if not self.isLegal(start, end):
+                return False
         promotion = promotion.upper() if promotion.upper() in ('Q', 'R', 'B', 'N') else 'Q'
-        isWhite = self.colour(start) == WHITE
 
-        # Save board state for undo, and log the move (real games only - the
-        # AI's throwaway copies never undo, and this would slow the search)
+        # Save the position for undo, and log the move (real games only -
+        # throwaway copies never undo)
         if self.recording:
             self.history.append(''.join(cell for row in self.board for cell in row))
             self.pastStates.append(self.state.copy())
             self.moveLog.append((start, end, self.notation(start, end, promotion), promotion))
             self.redoStack.clear()  # a new move makes the undone moves unreachable
 
-        # Real moves are made by the engine; look-ahead copies trying unchecked
-        # moves (the Python AI) and positions the engine can't load use Python.
-        if not ((self.recording or test) and self._applyNative(start, end, promotion)):
-            self._applyPython(start, end, promotion, isWhite)
+        if not self._apply(start, end, promotion):
+            return False  # only reachable with test=False on a copy
 
         # Threefold repetition: the same position (incl. turn and castling) a 3rd time
         if self.recording:
@@ -429,18 +359,18 @@ class Board:
 
         return True
 
-    def _applyNative(self, start: str, end: str, promotion: str) -> bool:
-        """Make the move with the C++ engine and copy the result here.
-        False (nothing changed) if the engine isn't in use or refuses the move."""
-        engine = self._engine()
-        if engine is None:
+    def _apply(self, start: str, end: str, promotion: str) -> bool:
+        """Have the engine make the move and copy the new position here.
+        False (nothing changed) if the engine refuses the move."""
+        game = self._engine()
+        if game is None:
             return False
         piece = self.name(start)
-        capture = self.isEnemy(start, end)
-        if not engine.move(_square(start), _square(end), promotion):
+        capture = self.colour(end) != EMPTY or (piece in ('P', 'p') and start[0] != end[0])
+        if not game.move(_square(start), _square(end), promotion):
             return False
-        cells = engine.board()
-        castling = engine.fen().split(' ')[2]
+        cells = game.board()
+        castling = game.fen().split(' ')[2]
         _thread.fen = None  # the engine game moved on; set it up afresh next time
 
         for r in range(8):
@@ -456,64 +386,6 @@ class Board:
         s["blackCastle"], s["blackCastleLong"] = 'k' in castling, 'q' in castling
         s["repeatedMoves"] = 0 if (capture or piece in ('P', 'p')) else s["repeatedMoves"] + 1
         return True
-
-    def _applyPython(self, start: str, end: str, promotion: str, isWhite: bool):
-        """Make the move with the Python rules (no legality check)."""
-        self.state["repeatedMoves"] += 1
-        if self.isEnemy(start, end):
-            self.state["repeatedMoves"] = 0
-
-        piece = self.name(start)
-
-        # En passant capture: remove the pawn that was passed
-        if piece in ('P', 'p') and self.name(end) == 'X':
-            self.setValue(self.look(end, DOWN if isWhite else UP), '0')
-
-        # Clear old en passant markers
-        for i in range(8):
-            if self.board[2][i] == 'X': self.board[2][i] = '0'
-            if self.board[5][i] == 'X': self.board[5][i] = '0'
-
-        if piece in ('P', 'p'):
-            self.state["repeatedMoves"] = 0
-            # Double push: mark the skipped square for en passant
-            fwd = UP if isWhite else DOWN
-            one = self.look(start, fwd)
-            two = self.look(one, fwd)
-            if end == two:
-                self.setValue(one, 'X')
-
-        elif piece == 'K':
-            if self.state["whiteCastle"] and end == 'g1':
-                self.setValue('f1', 'R')
-                self.setValue('h1', '0')
-            elif self.state["whiteCastleLong"] and end == 'c1':
-                self.setValue('d1', 'R')
-                self.setValue('a1', '0')
-
-        elif piece == 'k':
-            if self.state["blackCastle"] and end == 'g8':
-                self.setValue('f8', 'r')
-                self.setValue('h8', '0')
-            elif self.state["blackCastleLong"] and end == 'c8':
-                self.setValue('d8', 'r')
-                self.setValue('a8', '0')
-
-        # Move piece
-        self.setValue(end, piece)
-        self.setValue(start, '0')
-        self.state["whiteTurn"] = not self.state["whiteTurn"]
-
-        # Promote a pawn that reached the last rank to the chosen piece
-        for i in range(8):
-            if self.board[0][i] == 'P': self.board[0][i] = promotion
-            if self.board[7][i] == 'p': self.board[7][i] = promotion.lower()
-
-        # Revoke castling rights when king or rook moves, or a rook is captured
-        if start in ('h1', 'e1') or end == 'h1': self.state["whiteCastle"] = False
-        if start in ('a1', 'e1') or end == 'a1': self.state["whiteCastleLong"] = False
-        if start in ('h8', 'e8') or end == 'h8': self.state["blackCastle"] = False
-        if start in ('a8', 'e8') or end == 'a8': self.state["blackCastleLong"] = False
 
     def back(self) -> bool:
         """Undo the last move. It can be replayed with forward()."""
@@ -544,14 +416,6 @@ class Board:
         self.redoStack = remaining    # move() clears redo; keep the rest
         return True
 
-    def look(self, target: str, direction: tuple[int, int]) -> str:
-        """Return the square in 'direction' from target, or '00' if off-board."""
-        letter = chr(ord(target[0]) + direction[0])
-        number = chr(ord(target[1]) + direction[1])
-        if 'a' <= letter <= 'h' and '1' <= number <= '8':
-            return letter + number
-        return '00'
-
     def name(self, target: str) -> str:
         """Return the piece at target, or 'W' if out of bounds."""
         if 'a' <= target[0] <= 'h' and '1' <= target[1] <= '8':
@@ -566,10 +430,8 @@ class Board:
                 return self.chessPos(r, row.index(king))
 
     def inCheck(self, isWhite: bool) -> bool:
-        engine = self._engine(isWhite)
-        if engine is not None:
-            return engine.in_check(isWhite)
-        return self.isAttacked(isWhite, self.locateKing(isWhite))
+        game = self._engine(isWhite)
+        return game is not None and game.in_check(isWhite)
 
     def isMate(self, whiteToMove: bool) -> bool:
         if not self.inCheck(whiteToMove):
@@ -599,171 +461,17 @@ class Board:
         return not self._hasLegalMove(whiteToMove)
 
     def _hasLegalMove(self, whiteToMove: bool) -> bool:
-        engine = self._engine(whiteToMove)
-        if engine is not None:
-            return engine.has_legal_move()
-        clr = WHITE if whiteToMove else BLACK
-        for r in range(8):
-            for c in range(8):
-                sq = self.chessPos(r, c)
-                if self.colour(sq) == clr:
-                    moves, attacks = self.legal(sq)
-                    for target in moves + attacks:
-                        temp = self.copy()
-                        temp.move(sq, target, False)
-                        if not temp.inCheck(whiteToMove):
-                            return True
-        return False
-
-    def _slidingMoves(self, target: str, directions: list) -> tuple[list[str], list[str]]:
-        """Shared logic for rook, bishop, and queen."""
-        emptySquares = []
-        attacks = []
-        for d in directions:
-            current = self.look(target, d)
-            while self.colour(current) == EMPTY:
-                emptySquares.append(current)
-                current = self.look(current, d)
-            if self.isEnemy(current, target):
-                attacks.append(current)
-        return emptySquares, attacks
-
-    def _knightHelper(self, target: str) -> tuple[list[str], list[str]]:
-        emptySquares = []
-        attacks = []
-        for jump in KNIGHT_JUMPS:
-            sq = self.look(target, jump)
-            if sq != '00':
-                if self.colour(sq) == EMPTY:
-                    emptySquares.append(sq)
-                elif self.isEnemy(sq, target):
-                    attacks.append(sq)
-        return emptySquares, attacks
-
-    def _kingHelper(self, target: str) -> tuple[list[str], list[str]]:
-        isWhite = self.colour(target) == WHITE
-        emptySquares = []
-        attacks = []
-
-        for d in ALL_DIRS:
-            sq = self.look(target, d)
-            if sq != '00':
-                if self.colour(sq) == EMPTY:
-                    emptySquares.append(sq)
-                elif self.isEnemy(sq, target):
-                    attacks.append(sq)
-
-        # Castling (only on this king's turn, from its home square, with the rook still home)
-        if self.state["whiteTurn"] == isWhite and target == ('e1' if isWhite else 'e8'):
-            danger = self.danger(isWhite)
-            rook = 'R' if isWhite else 'r'
-            if target not in danger:
-                # Queenside
-                d1 = self.look(target, LEFT)
-                c1 = self.look(target, (-2, 0))
-                b1 = self.look(target, (-3, 0))
-                canLong = (isWhite and self.state["whiteCastleLong"]) or (not isWhite and self.state["blackCastleLong"])
-                if canLong and self.name(self.look(target, (-4, 0))) == rook \
-                        and self.colour(d1) == EMPTY and self.colour(c1) == EMPTY and self.colour(b1) == EMPTY:
-                    if d1 not in danger and c1 not in danger:
-                        emptySquares.append(c1)
-                # Kingside
-                f1 = self.look(target, RIGHT)
-                g1 = self.look(target, (2, 0))
-                canShort = (isWhite and self.state["whiteCastle"]) or (not isWhite and self.state["blackCastle"])
-                if canShort and self.name(self.look(target, (3, 0))) == rook \
-                        and self.colour(f1) == EMPTY and self.colour(g1) == EMPTY:
-                    if f1 not in danger and g1 not in danger:
-                        emptySquares.append(g1)
-
-        return emptySquares, attacks
-
-    def _pawnHelper(self, target: str) -> tuple[list[str], list[str]]:
-        emptySquares = []
-        attacks = []
-        isWhite = self.colour(target) == WHITE
-        fwd = UP if isWhite else DOWN
-        startRank = '2' if isWhite else '7'
-
-        one = self.look(target, fwd)
-        if self.name(one) == '0':
-            emptySquares.append(one)
-            two = self.look(one, fwd)
-            if target[1] == startRank and self.name(two) == '0':
-                emptySquares.append(two)
-
-        # Diagonal captures (including en passant)
-        for side_dir in (UP_LEFT, UP_RIGHT) if isWhite else (DOWN_LEFT, DOWN_RIGHT):
-            diag = self.look(target, side_dir)
-            if self.isEnemy(diag, target):
-                attacks.append(diag)
-
-        return emptySquares, attacks
-
-    def legal(self, target: str) -> tuple[list[str], list[str]]:
-        """Return pseudo-legal moves (may leave king in check)."""
-        piece = self.name(target)
-        match piece:
-            case 'P' | 'p': return self._pawnHelper(target)
-            case 'R' | 'r': return self._slidingMoves(target, ROOK_DIRS)
-            case 'B' | 'b': return self._slidingMoves(target, BISHOP_DIRS)
-            case 'Q' | 'q': return self._slidingMoves(target, ALL_DIRS)
-            case 'N' | 'n': return self._knightHelper(target)
-            case 'K' | 'k': return self._kingHelper(target)
-            case _:         return [], []
+        game = self._engine(whiteToMove)
+        return game is not None and game.has_legal_move()
 
     def legalFiltered(self, target: str) -> tuple[list[str], list[str]]:
-        """Return only truly legal moves (excludes moves that leave king in check)."""
-        isWhite = self.colour(target) == WHITE
-        emptySquares, attacks = self.legal(target)
-        # The engine answers for the side to move; for the other side's pieces
-        # (only asked about in tests) the Python rules do.
-        engine = self._engine() if (self.onBoard(target) and self.colour(target) ==
-                                    (WHITE if self.state["whiteTurn"] else BLACK)) else None
-        if engine is not None:
-            quiet, captures = engine.legal_from(_square(target))
-            # Same order as the Python rules give, so both backends agree exactly
-            order = {sq: i for i, sq in enumerate(emptySquares + attacks)}
-            rank = lambda sq: order.get(sq, len(order))
-            return (sorted((_squareName(i) for i in quiet), key=rank),
-                    sorted((_squareName(i) for i in captures), key=rank))
-        def safe(sq):
-            temp = self.copy()
-            temp.move(target, sq, False)
-            return not temp.inCheck(isWhite)
-        return [sq for sq in emptySquares if safe(sq)], [sq for sq in attacks if safe(sq)]
-
-    def isAttacked(self, side: bool, target: str) -> bool:
-        """Return True if target square is attacked by the opponent of 'side'."""
-        return target in self.danger(side)
-
-    def danger(self, side: bool) -> list[str]:
-        """Return list of squares attacked by the opponent of 'side'.
-
-        Uses simplified attack patterns: pawns only attack diagonally,
-        kings use basic moves (no castling), to avoid recursion.
-        """
-        bad = set()
-        enemyColour = BLACK if side else WHITE
-        for r in range(8):
-            for c in range(8):
-                sq = self.chessPos(r, c)
-                if self.colour(sq) != enemyColour:
-                    continue
-                piece = self.name(sq)
-                if piece in ('P', 'p'):
-                    isWhite = piece == 'P'
-                    for d in ((UP_LEFT, UP_RIGHT) if isWhite else (DOWN_LEFT, DOWN_RIGHT)):
-                        diag = self.look(sq, d)
-                        if diag != '00':
-                            bad.add(diag)
-                elif piece in ('K', 'k'):
-                    for d in ALL_DIRS:
-                        adj = self.look(sq, d)
-                        if adj != '00':
-                            bad.add(adj)
-                else:
-                    moves, attacks = self.legal(sq)
-                    bad.update(moves)
-                    bad.update(attacks)
-        return list(bad)
+        """The legal moves of the piece on `target`, as (moves to empty
+        squares, captures). The piece may belong to either side: for the side
+        not on move, it is what the piece could do if it were its turn."""
+        if not self.onBoard(target) or self.colour(target) not in (WHITE, BLACK):
+            return [], []
+        game = self._engine(self.colour(target) == WHITE)
+        if game is None:
+            return [], []
+        quiet, captures = game.legal_from(_square(target))
+        return [_squareName(i) for i in quiet], [_squareName(i) for i in captures]

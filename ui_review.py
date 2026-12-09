@@ -49,8 +49,8 @@ class ReviewMixin:
                              kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
                              daemon=True).start()
         else:
-            # Advanced a step per frame: by the Web Worker's engine when the
-            # page has one, otherwise by the Python AI
+            # Advanced a step per frame: searched by the engine's Web Worker,
+            # or by the page's own engine if the worker can't be used
             self.reviewSteps = (iter_review_remote(moves, self._askEngine) if self.engineWeb.ready()
                                 else iter_review(moves))
 

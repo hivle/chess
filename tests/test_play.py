@@ -501,14 +501,14 @@ class FakeWorker:
 def test_web_ai_asks_the_worker_and_keeps_drawing(web, monkeypatch):
     worker = FakeWorker([{'ok': True, 'start': 'e7', 'end': 'e5', 'promotion': 'Q', 'score': 0}])
     monkeypatch.setattr(play, 'engine_web', worker)
-    monkeypatch.setattr(play, 'best_move', lambda *a, **k: pytest.fail("the Python AI should not be used"))
+    monkeypatch.setattr(play, 'best_move', lambda *a, **k: pytest.fail("the search should go to the worker"))
     web.clockSetting = 1; web.ai_depth = 3; web.newGame()
     web.new.move('e2', 'e4')
     frames(web, 1, 16)
     assert len(worker.requests) == 1 and web.aiThinking()
     request = worker.requests[0]
     assert request['moves'] == [('e2', 'e4', 'Q')] and request['fen'].split()[1] == 'b'
-    assert request['limits']['time_ms'] == play.NATIVE_LEVELS[3]['time_ms']
+    assert request['limits']['time_ms'] == play.ai.level_limits(play.ai.LEVEL_FOR_DEPTH[3])['time_ms']
     frames(web, 2, 300)          # still waiting: frames go by and the AI's clock runs
     assert not web.whiteTurn and web.new.moveText() == '1. e4'
     frames(web, 2, 300)
@@ -517,13 +517,13 @@ def test_web_ai_asks_the_worker_and_keeps_drawing(web, monkeypatch):
     assert web.timeLeft[True] > 299.5
 
 
-def test_web_ai_falls_back_to_python_if_the_worker_fails(web, monkeypatch):
+def test_web_ai_searches_on_the_page_if_the_worker_fails(web, monkeypatch):
     worker = FakeWorker([{'ok': False, 'error': 'boom'}], polls_before_answer=1)
     monkeypatch.setattr(play, 'engine_web', worker)
     web.ai_depth = 1; web.newGame()
     web.new.move('e2', 'e4')
     frames(web, 6)
-    assert web.whiteTurn and len(web.new.moveLog) == 2   # the Python AI answered instead
+    assert web.whiteTurn and len(web.new.moveLog) == 2   # the page's own engine answered instead
 
 
 def test_web_undo_while_the_worker_thinks_drops_its_answer(web, monkeypatch):

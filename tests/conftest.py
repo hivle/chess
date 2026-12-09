@@ -1,20 +1,19 @@
 """Shared test setup.
 
-The whole suite runs against one rules backend, chosen with the CHESS_BACKEND
-environment variable: 'python' (pure-Python rules and AI) or 'native' (the C++
-engine; build it first with `python build_engine.py`). Unset means: native if
-the library is built, otherwise python. CI runs the suite once with each.
+The game's rules and AI are the C++ engine, so the tests need its library.
+It is compiled the first time it's needed (python build_engine.py does the
+same by hand); that takes a C++ compiler.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import game  # noqa: E402  (raises here if CHESS_BACKEND=native but the library is missing)
+import game  # noqa: E402
 
 
 def pytest_report_header(config):
-    note = ''
-    if game.backend() == 'python' and game.engine_native is not None and not game.engine_native.available():
-        note = f" ({game.engine_native.load_error()})"
-    return f"chess rules backend: {game.backend()}{note}"
+    engine = game.engine
+    if engine.available():
+        return f"chess engine: {engine.library_path()}"
+    return f"chess engine: NOT AVAILABLE - {engine.load_error()}"

@@ -7,8 +7,9 @@ ctypes and wraps it in a small Python class.
         g.move(52, 36)                           # e2e4 (squares are row * 8 + col, a8 = 0)
         best = g.search(time_ms=500)
 
-If the library is missing or can't be loaded, available() is False and
-load_error() says why; the game then uses its Python rules and AI.
+The game can't run without it. When the library isn't there yet (a fresh copy
+of the source), load() compiles it once with build_engine.py, which needs a
+C++ compiler. If that fails, available() is False and load_error() says why.
 """
 import ctypes
 import os
@@ -73,9 +74,8 @@ def load():
     if sys.platform == 'emscripten':
         _error = "the browser version can't load native libraries"
         return None
-    path = library_path()
+    path = library_path() or _build()
     if path is None:
-        _error = "library not built (run: python build_engine.py)"
         return None
     try:
         lib = ctypes.CDLL(path)
@@ -89,6 +89,26 @@ def load():
         return None
     _lib = lib
     return _lib
+
+
+def _build() -> str | None:
+    """First run from source: compile the library. Returns its path, or None
+    with _error set."""
+    global _error
+    if getattr(sys, 'frozen', False):
+        _error = "the engine library is missing from this app"
+        return None
+    try:
+        import build_engine
+        print("Building the chess engine (first run only)...", file=sys.stderr)
+        build_engine.build(quiet=True)
+    except (SystemExit, Exception) as e:  # no compiler, or the compiler failed
+        _error = (f"the chess engine isn't built and couldn't be built here: {e}\n"
+                  "It needs a C++ compiler (g++ or clang++; on Windows MinGW-w64, e.g. from MSYS2), "
+                  "then: python build_engine.py\n"
+                  "Or download the ready-made app instead - see README.md.")
+        return None
+    return library_path()
 
 
 def available() -> bool:

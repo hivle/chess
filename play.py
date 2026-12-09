@@ -8,7 +8,7 @@ import threading
 from game import Board
 import ai
 import engine_web
-from ai import best_move, accepts_draw, AIMove, NATIVE_LEVELS  # noqa: F401 (NATIVE_LEVELS: used by tests)
+from ai import best_move, accepts_draw, AIMove
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
 # Import pygame's parts by name: "from pygame import *" leaves some of them
 # out in the browser build (pygbag), where the game then crashed on init()
@@ -245,12 +245,12 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
     def ai_depth(self) -> int:
         """0 when there is no computer opponent; otherwise 1, 2 or 3 for an
         Easy, Medium or Hard level (the dial's exact level is ai_level)."""
-        return ai.LEVELS[self.ai_level]['python'] if self.aiOn else 0
+        return ai.LEVELS[self.ai_level]['tier'] if self.aiOn else 0
 
     @ai_depth.setter
     def ai_depth(self, depth: int):
         self.aiOn = depth > 0
-        if depth > 0 and ai.LEVELS[self.ai_level]['python'] != depth:
+        if depth > 0 and ai.LEVELS[self.ai_level]['tier'] != depth:
             self.ai_level = ai.LEVEL_FOR_DEPTH.get(depth, ai.DEFAULT_LEVEL)
 
     def setLevel(self, level: int):
@@ -265,19 +265,19 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         return self.aiStartedToken == self.aiToken and self.aiToken not in self.aiResults
 
     def _moveList(self):
-        """The game so far as (start, end, promotion), for the C++ engine."""
+        """The game so far as (start, end, promotion), for the engine."""
         return [(s, e, promo) for s, e, _, promo in self.new.moveLog]
 
-    def _aiWorker(self, board, history, moves, token):
-        self.aiResults[token] = best_move(board, level=self.ai_level, history=history, moves=moves)
+    def _aiWorker(self, board, moves, token):
+        self.aiResults[token] = best_move(board, level=self.ai_level, moves=moves)
 
     def updateAI(self, side: bool):
         """Start the AI on its turn, and play its move once the search is done.
         On the desktop the search runs in a thread so the window keeps
-        responding. In the browser there are no threads: the C++ engine runs
-        in a Web Worker and is asked each frame whether it has answered; if
-        the page has no engine, the Python AI searches on the next frame
-        (after the player's move and "AI thinking..." are on screen)."""
+        responding. In the browser there are no threads: the engine runs in
+        a Web Worker and is asked each frame whether it has answered. If the
+        worker can't be used, the page's own engine searches on the next
+        frame (after the player's move and "AI thinking..." are on screen)."""
         if self.ai_depth == 0 or self.whiteTurn == side:
             return
         if self.aiToken in self.aiResults:
@@ -290,15 +290,14 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         elif self.aiStartedToken != self.aiToken:
             self.aiStartedToken = self.aiToken
             # Search a copy, so the real board can be drawn/undone meanwhile;
-            # pass the game's positions so the AI knows about repetitions
+            # pass the game's moves so the AI knows about repetitions
             if THREADS:
                 threading.Thread(target=self._aiWorker,
-                                 args=(self.new.copy(), list(self.new.positions),
-                                       self._moveList(), self.aiToken),
+                                 args=(self.new.copy(), self._moveList(), self.aiToken),
                                  daemon=True).start()
             elif engine_web.ready():
                 handle = engine_web.request(self._moveList(), self.new.toFEN(),
-                                            seed=random.getrandbits(32), **ai.native_limits(self.ai_level))
+                                            seed=random.getrandbits(32), **ai.level_limits(self.ai_level))
                 self.aiRemote = (self.aiToken, handle) if handle is not None else None
         elif not THREADS and self.aiRemote and self.aiRemote[0] == self.aiToken:
             # Waiting for the Web Worker; frames (and the AI's clock) keep running
@@ -309,13 +308,13 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                     self.aiResults[self.aiToken] = (AIMove(answer['start'], answer['end'], answer['promotion'])
                                                     if answer['start'] else None)
                     self.updateAI(side)  # play it right away
-                # not ok: aiRemote is cleared, so the Python AI takes over next frame
+                # not ok: aiRemote is cleared, so the page's own engine searches next frame
         elif not THREADS:
             # The whole search happens inside this frame. Charge it to the AI's
             # clock now, while it's still the AI's turn; otherwise the next
             # frame's long dt would come off the player's clock instead.
             started = time.get_ticks()
-            self._aiWorker(self.new.copy(), list(self.new.positions), self._moveList(), self.aiToken)
+            self._aiWorker(self.new.copy(), self._moveList(), self.aiToken)
             spent = time.get_ticks() - started
             self.tickClock(spent)
             self.searchMs += spent
@@ -830,14 +829,15 @@ async def main_async():
     the browser every frame (await asyncio.sleep(0)); on the desktop that
     costs nothing."""
     if WEB:
-        # The engine in the page (WebAssembly) may still be loading: give it a
-        # moment, then use it for the rules. Without it the Python rules play.
-        import game
-        for _ in range(600):
+        # The engine in the page (WebAssembly) may still be loading
+        for _ in range(1500):
             if engine_web.rules_status() != 'loading':
                 break
             await asyncio.sleep(0.02)
-        game.set_backend('auto')
+        if not engine_web.available():
+            await _engineMissing(f"The chess engine did not load ({engine_web.rules_status()}).",
+                                 "Reload the page to try again.")
+            return
     g1 = play(True, flip=False, ai_depth=0)  # the menu sets side and AI level
     clock = time.Clock()
     while g1.running:
@@ -846,6 +846,23 @@ async def main_async():
         await asyncio.sleep(0)
     if not WEB:
         pygame.quit()
+
+
+async def _engineMissing(*lines):
+    """The web page has no engine, so there is no game: say so and stop."""
+    pygame.init()
+    screen = display.set_mode((600, 637))
+    small = PixelFont(os.path.join(HERE, 'Fonts', 'ka1.ttf'), 14)
+    while True:
+        screen.fill(play.barColour)
+        for i, line in enumerate(lines):
+            text = small.render(line, False, play.barText)
+            screen.blit(text, ((600 - text.get_width()) // 2, 280 + i * 34))
+        display.flip()
+        for e in event.get():
+            if e.type == QUIT:
+                return
+        await asyncio.sleep(0.1)
 
 
 def selftest() -> int:
@@ -862,13 +879,12 @@ def selftest() -> int:
 
     check("sprite sheet", os.path.isfile(os.path.join(HERE, 'style', 'pixle', 'spritesheet.png')))
     check("font", os.path.isfile(os.path.join(HERE, 'Fonts', 'ka1.ttf')))
-    native = game.engine_native
-    check("C++ engine loaded", game.backend() == 'native',
-          '' if game.backend() == 'native' else f"({native.load_error() if native else 'no ctypes'})")
-    if game.backend() == 'native':
+    engine = game.engine
+    check("C++ engine loaded", engine.available(), '' if engine.available() else f"({engine.load_error()})")
+    if engine.available():
         check("engine library is inside the app", not getattr(sys, 'frozen', False)
-              or native.library_path().startswith(getattr(sys, '_MEIPASS', '?')), native.library_path())
-        check("perft(3) = 8902", native.Game().perft(3) == 8902)
+              or engine.library_path().startswith(getattr(sys, '_MEIPASS', '?')), engine.library_path())
+        check("perft(3) = 8902", engine.Game().perft(3) == 8902)
         board = Board()
         board.move('e2', 'e4')
         move = best_move(board, 2)
@@ -887,6 +903,9 @@ def selftest() -> int:
 def main():
     if '--selftest' in sys.argv:
         sys.exit(selftest())
+    import game
+    if not game.engine.available():
+        sys.exit(game.engine.load_error())
     asyncio.run(main_async())
 
 

@@ -9,10 +9,10 @@ build_web/site is a complete website: upload it anywhere that hosts static
 files (GitHub Pages does this automatically, see .github/workflows/web.yml).
 build_web/web.zip is the same thing packed for itch.io.
 
-If Emscripten's em++ is installed, the C++ engine (engine/ + native/) is also
-compiled to WebAssembly and added to the site: it decides the rules and, in a
-Web Worker, plays the AI's moves. The same build adds the lite version
-(lite/, plain JavaScript on that engine) as <site>/lite/.
+Needs Emscripten's em++ as well: the C++ engine (engine/ + native/) is
+compiled to WebAssembly and added to the site, where it decides the rules
+and, in a Web Worker, plays the AI's moves. The same build adds the lite
+version (lite/, plain JavaScript on that engine) as <site>/lite/.
 """
 import os
 import shutil
@@ -74,34 +74,38 @@ def stage():
 
 
 def build(serve: bool = False):
+    if not shutil.which('em++'):
+        sys.exit("em++ (Emscripten) not found. The web version needs it to compile the chess engine:\n"
+                 "https://emscripten.org/docs/getting_started/downloads.html")
     stage()
     cmd = [sys.executable, '-m', 'pygbag',
            '--title', 'Chess',
            '--width', '600', '--height', '637',
            '--ume_block', '0',   # no "click to start": the game has no sound
            '--no_opt',           # keep the images exactly as they are
-           '--archive']          # also make build/web.zip for itch.io
-    if not serve:
-        cmd.append('--build')
+           '--build']            # only build: the finished site is served below
     subprocess.run(cmd + [OUT], check=True)
     # Copy the results to fixed places, whatever this build's version is
     site = os.path.join(BUILD, 'site')
     shutil.copytree(os.path.join(OUT, 'build', 'web'), site)
-    if build_engine_wasm(site):
-        # web.zip was packed before the engine existed: pack the finished site again
-        shutil.make_archive(os.path.join(BUILD, 'web'), 'zip', site)
-    else:
-        shutil.copy(os.path.join(OUT, 'build', 'web.zip'), os.path.join(BUILD, 'web.zip'))
+    build_engine_wasm(site)
+    # The same thing packed for itch.io
+    shutil.make_archive(os.path.join(BUILD, 'web'), 'zip', site)
     print(f"\nWeb version: {site}")
+    if serve:
+        import functools
+        import http.server
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site)
+        print("Play it at http://localhost:8000  (lite version: http://localhost:8000/lite/)  Ctrl+C stops.")
+        try:
+            http.server.ThreadingHTTPServer(('localhost', 8000), handler).serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
-def build_engine_wasm(site: str) -> bool:
-    """Compile the C++ engine to WebAssembly and wire it into the page in
-    `site`. Returns False (site untouched) when Emscripten isn't installed."""
+def build_engine_wasm(site: str):
+    """Compile the C++ engine to WebAssembly and wire it into the page in `site`."""
     emxx = shutil.which('em++')
-    if not emxx:
-        print("em++ (Emscripten) not found: the web version will use the Python AI.")
-        return False
     v = version()
     # Every file carries the build's version in its name, like the game package,
     # so a browser can't mix a cached old engine with a new page.
@@ -141,7 +145,6 @@ def build_engine_wasm(site: str) -> bool:
         f.write(html.replace('</head>', tag + '</head>', 1))
     print(f"Added the C++ engine (WebAssembly): {engine_js}")
     build_lite(site, names, v)
-    return True
 
 
 def build_lite(site: str, names: dict, v: str):
@@ -163,7 +166,7 @@ def build_lite(site: str, names: dict, v: str):
     shutil.copy(os.path.join(HERE, 'style', 'pixle', 'spritesheet.png'), out)
     # The same difficulty levels as the full game's dial
     config = {'worker': '../' + names['chess_engine_worker.js'], 'defaultLevel': ai.DEFAULT_LEVEL,
-              'levels': {level: {'name': entry['name'], 'limits': entry['native']}
+              'levels': {level: {'name': entry['name'], 'limits': entry['limits']}
                          for level, entry in ai.LEVELS.items()}}
     with open(os.path.join(out, 'config.js'), 'w') as f:
         f.write('window.CHESS_LITE = ' + json.dumps(config) + ';\n')

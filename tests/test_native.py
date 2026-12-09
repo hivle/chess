@@ -1,7 +1,5 @@
-"""Tests for the C++ engine integration: the C wrapper, the two rules backends
-agreeing with each other, and the C++ AI. Skipped when the library isn't built
-(`python build_engine.py`)."""
-import contextlib
+"""Tests for the C++ engine itself (through its C wrapper), for the game's
+Board staying in step with it, and for the AI built on its search."""
 import random
 import threading
 import time
@@ -12,23 +10,10 @@ import ai
 import game
 from game import Board
 
-engine_native = pytest.importorskip("engine_native")
-pytestmark = pytest.mark.skipif(not engine_native.available(),
-                                reason=f"C++ engine not built: {engine_native.load_error()}")
+engine_native = game.engine
 
 sq = engine_native.square_index
 name = engine_native.square_name
-
-
-@contextlib.contextmanager
-def backend(which):
-    """Temporarily switch the rules backend."""
-    before = game.backend()
-    game.set_backend(which)
-    try:
-        yield
-    finally:
-        game.set_backend(before)
 
 
 # ── The C wrapper ─────────────────────────────────────────────────────
@@ -71,68 +56,48 @@ def test_legal_moves_and_result():
     assert g.result() == engine_native.BLACK_WINS and g.in_check(True) and not g.has_legal_move()
 
 
-# ── Both rules backends give the same answers ─────────────────────────
+# ── The game's Board stays in step with the engine ───────────────────
 
-def snapshot(b):
-    turn = b.state["whiteTurn"]
-    moves = {}
-    for r in range(8):
-        for c in range(8):
-            s = b.chessPos(r, c)
-            if b.colour(s) == (game.WHITE if turn else game.BLACK):
-                moves[s] = b.legalFiltered(s)
-    return {
-        'board': [row[:] for row in b.board], 'state': dict(b.state), 'moves': moves,
-        'check': (b.inCheck(True), b.inCheck(False)), 'mate': b.isMate(turn), 'draw': b.isDraw(turn),
-        'key': b.positionKey(), 'text': b.moveText(),
-    }
-
-
-def test_backends_agree_over_random_games():
+def test_board_follows_the_engine_over_random_games():
+    """Board keeps its own copy of the squares, turn and castling rights for
+    drawing, undo and notation. Play random games and check it against an
+    engine game that is simply given the same moves."""
     rng = random.Random(2024)
     positions = 0
+    start = Board()
     for _ in range(10):
-        with backend('python'):
-            py = Board()
-        with backend('native'):
-            cpp = Board()
+        b = Board()
+        g = engine_native.Game()
         for _ply in range(120):
-            with backend('python'):
-                expected = snapshot(py)
-            with backend('native'):
-                got = snapshot(cpp)
-            assert got == expected, f"backends differ after: {py.moveText()}"
+            cells = ''.join(' ' if c in ('0', 'X') else c for row in b.board for c in row)
+            assert cells == g.board(), b.moveText()
+            assert b.state["whiteTurn"] == g.white_to_move()
+            assert b.toFEN().split()[:3] == g.fen().split()[:3], b.moveText()   # incl. castling rights
+            moves = b.legalMoves()
+            assert sorted(moves) == sorted((name(s), name(e)) for s, e in g.legal_all())
+            turn = b.state["whiteTurn"]
+            assert b.inCheck(turn) == g.in_check(turn)
+            assert b.isMate(turn) == (g.result() in (engine_native.WHITE_WINS, engine_native.BLACK_WINS))
             positions += 1
-            with backend('python'):
-                moves = py.legalMoves()
-            if not moves or expected['mate'] or expected['draw']:
+            if not moves or b.isDraw(turn):
+                assert g.result() != engine_native.IN_PROGRESS
                 break
-            start, end = rng.choice(moves)
+            s, e = rng.choice(moves)
             promo = rng.choice('QRBN')
-            with backend('python'):
-                assert py.move(start, end, promotion=promo)
-            with backend('native'):
-                assert cpp.move(start, end, promotion=promo)
-        # undo everything on both and compare once more
-        with backend('python'):
-            while py.back():
-                pass
-        with backend('native'):
-            while cpp.back():
-                pass
-        assert cpp.board == py.board and cpp.state == py.state
+            assert b.move(s, e, promotion=promo) and g.move(sq(s), sq(e), promo)
+        while b.back():   # undo everything
+            pass
+        assert b.board == start.board and b.state == start.state
     assert positions > 500
 
 
-def test_engine_declines_positions_it_cannot_load():
-    """Hand-made positions without kings still work: the Python rules answer."""
-    with backend('native'):
-        b = Board()
-        b.board = [['0'] * 8 for _ in range(8)]
-        b.setValue('d4', 'R')
-        assert b._engine() is None
-        assert 'd8' in b.legalFiltered('d4')[0]
-        assert b.move('d4', 'd8')
+def test_positions_the_engine_cannot_load_have_no_moves():
+    b = Board()
+    b.board = [['0'] * 8 for _ in range(8)]
+    b.setValue('d4', 'R')   # no kings
+    assert b._engine() is None
+    assert b.legalFiltered('d4') == ([], []) and not b.move('d4', 'd8')
+    assert b.name('d4') == 'R'
 
 
 def test_fen_text():
@@ -142,57 +107,60 @@ def test_fen_text():
     assert b.toFEN() == "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
 
 
-def test_engine_makes_the_real_moves(monkeypatch):
-    with backend('native'):
-        b = Board()
-        calls = []
-        real = Board._applyPython
-        # (move notation tries moves on throwaway copies with the Python rules: those don't count)
-        monkeypatch.setattr(Board, '_applyPython',
-                            lambda self, *a: (calls.append(a) if self.recording else None, real(self, *a)))
-        for s, e in [('e2', 'e4'), ('e7', 'e5'), ('g1', 'f3'), ('b8', 'c6'), ('f1', 'c4'), ('f8', 'c5')]:
-            assert b.move(s, e)
-        assert b.move('e1', 'g1') and b.name('f1') == 'R' and b.name('g1') == 'K'  # castled by the engine
-        assert calls == []  # on the real board, the Python rules never had to step in
+def test_moves_come_from_the_engine():
+    b = Board()
+    for s, e in [('e2', 'e4'), ('e7', 'e5'), ('g1', 'f3'), ('b8', 'c6'), ('f1', 'c4'), ('f8', 'c5')]:
+        assert b.move(s, e)
+    assert b.move('e1', 'g1') and b.name('f1') == 'R' and b.name('g1') == 'K'  # castled
+    assert not b.state["whiteCastle"] and not b.state["whiteCastleLong"]
+    # test=False doesn't let an illegal move through on a copy either
+    c = b.copy()
+    assert not c.move('e8', 'e1', False) and c.board == b.board
 
 
-# ── The C++ evaluation is the Python one ──────────────────────────────
+# ── The evaluation ────────────────────────────────────────────────────
 
-def test_evaluation_matches_python_exactly():
+def mirrored(fen: str) -> str:
+    """The same position with the colours swapped (and the board turned over)."""
+    rows, turn, castling, ep = fen.split()[:4]
+    rows = '/'.join(row.swapcase() for row in reversed(rows.split('/')))
+    castling = ''.join(sorted(castling.swapcase())) if castling != '-' else '-'
+    if ep != '-':
+        ep = ep[0] + str(9 - int(ep[1]))
+    return f"{rows} {'b' if turn == 'w' else 'w'} {castling} {ep} 0 1"
+
+
+def test_evaluation_is_the_same_for_both_colours():
     rng = random.Random(7)
     checked = 0
-    with backend('python'):
-        for _ in range(15):
-            b = Board()
-            for _ply in range(rng.randrange(4, 90)):
-                moves = b.legalMoves()
-                if not moves:
-                    break
-                b.move(*rng.choice(moves), promotion=rng.choice('QRBN'))
-                g = engine_native.Game()
-                if g.set_fen(b.toFEN()):
-                    assert g.evaluate() == ai._fast_evaluate(b), b.toFEN()
-                    checked += 1
+    for _ in range(15):
+        b = Board()
+        for _ply in range(rng.randrange(4, 90)):
+            moves = b.legalMoves()
+            if not moves:
+                break
+            b.move(*rng.choice(moves), promotion=rng.choice('QRBN'))
+            fen = b.toFEN()
+            assert engine_native.Game(fen).evaluate() == -engine_native.Game(mirrored(fen)).evaluate(), fen
+            checked += 1
     assert checked > 400
 
 
-@pytest.mark.parametrize("fen", [
-    "4k3/8/8/8/8/8/8/4K3 w - - 0 1",            # bare kings
-    "4k3/8/8/8/8/8/8/1N2K3 w - - 0 1",          # king and knight: can't mate
-    "4k3/8/8/8/5b2/8/8/2B1K3 w - - 0 1",        # same-coloured bishops
-    "4k3/8/8/8/8/8/8/R3K3 w - - 0 1",           # a rook is enough
-    "4k3/pp6/8/8/8/8/PP6/4K3 w - - 0 1",        # pawn endgame (king tables switch)
-    "6k1/5ppp/8/8/8/8/5PPP/6K1 w - - 0 1",
+@pytest.mark.parametrize("fen, verdict", [
+    ("4k3/8/8/8/8/8/8/4K3 w - - 0 1", 'level'),            # bare kings
+    ("4k3/8/8/8/8/8/8/1N2K3 w - - 0 1", 'level'),          # king and knight: can't mate
+    ("4k3/8/8/8/5b2/8/8/2B1K3 w - - 0 1", 'level'),        # same-coloured bishops
+    ("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", 'white'),           # a rook is enough
+    ("4k3/pp6/8/8/8/8/PP6/4K3 w - - 0 1", 'level'),        # symmetrical pawn endgames
+    ("6k1/5ppp/8/8/8/8/5PPP/6K1 w - - 0 1", 'level'),
+    ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 'white'),   # a queen up
 ])
-def test_evaluation_special_cases(fen):
-    with backend('python'):
-        b = Board()
-        rows = fen.split()[0].split('/')
-        b.board = [[c for cell in row for c in (['0'] * int(cell) if cell.isdigit() else [cell])] for row in rows]
-        assert engine_native.Game(fen).evaluate() == ai._fast_evaluate(b)
+def test_evaluation_special_cases(fen, verdict):
+    score = engine_native.Game(fen).evaluate()
+    assert (score == 0) if verdict == 'level' else (score > 400)
 
 
-# ── The C++ search ────────────────────────────────────────────────────
+# ── The search ────────────────────────────────────────────────────
 
 def search(fen, **limits):
     return engine_native.Game(fen).search(**limits)
@@ -282,72 +250,73 @@ def test_search_avoids_repeating_when_winning():
 
 # ── ai.py and review.py on the engine ─────────────────────────────────
 
-def test_best_move_uses_the_engine_and_reports_promotion():
-    with backend('native'):
-        b = Board()
-        b.board = [['0'] * 8 for _ in range(8)]
-        for square, piece in {'b7': 'P', 'e1': 'K', 'h8': 'k'}.items():
-            b.setValue(square, piece)
-        for flag in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
-            b.state[flag] = False
-        move = ai.best_move(b, depth=2)
-        assert isinstance(move, ai.AIMove) and tuple(move) == ('b7', 'b8') and move.promotion == 'Q'
-        start, end = move  # still unpacks as a plain pair
+def test_best_move_reports_promotion():
+    b = Board()
+    b.board = [['0'] * 8 for _ in range(8)]
+    for square, piece in {'b7': 'P', 'e1': 'K', 'h8': 'k'}.items():
+        b.setValue(square, piece)
+    for flag in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+        b.state[flag] = False
+    move = ai.best_move(b, depth=2)
+    assert isinstance(move, ai.AIMove) and tuple(move) == ('b7', 'b8') and move.promotion == 'Q'
+    start, end = move  # still unpacks as a plain pair
 
 
 def test_best_move_knows_the_game_history():
-    with backend('native'):
-        b = Board()
-        for s, e in [('g1', 'f3'), ('g8', 'f6'), ('f3', 'g1'), ('f6', 'g8')]:
-            b.move(s, e)
-        g = ai.native_game(b)
-        assert g is not None and len(b.moveLog) == 4
-        assert g.revert()  # it replayed the moves, so it can take one back
-        # A copy has no move list of its own; passing the moves keeps the history
-        moves = [(s, e, p) for s, e, _, p in b.moveLog]
-        assert ai.native_game(b.copy(), moves).revert()
-        assert not ai.native_game(b.copy()).revert()
+    b = Board()
+    for s, e in [('g1', 'f3'), ('g8', 'f6'), ('f3', 'g1'), ('f6', 'g8')]:
+        b.move(s, e)
+    g = ai.engine_game(b)
+    assert g is not None and len(b.moveLog) == 4
+    assert g.revert()  # it replayed the moves, so it can take one back
+    # A copy has no move list of its own; passing the moves keeps the history
+    moves = [(s, e, p) for s, e, _, p in b.moveLog]
+    assert ai.engine_game(b.copy(), moves).revert()
+    assert not ai.engine_game(b.copy()).revert()
 
 
 def test_levels_are_ordered():
-    easy, medium, hard = (ai.NATIVE_LEVELS[i] for i in (1, 2, 3))
+    easy, medium, hard = (ai.level_limits(ai.LEVEL_FOR_DEPTH[i]) for i in (1, 2, 3))
     assert easy['max_depth'] < medium['max_depth'] < hard['max_depth']
     assert hard.get('time_ms', 0) > 0
     # The dial: each level searches at least as deep / long as the one before,
     # and is at most as random
     assert sorted(ai.LEVELS) == list(range(1, 11))
-    effort = [(lv['native'].get('time_ms', 0), lv['native']['max_depth']) for lv in map(ai.LEVELS.get, range(1, 11))]
+    effort = [(lv['limits'].get('time_ms', 0), lv['limits']['max_depth']) for lv in map(ai.LEVELS.get, range(1, 11))]
     assert effort == sorted(effort)
-    margins = [ai.LEVELS[i]['native']['tie_margin'] for i in range(1, 11)]
+    margins = [ai.LEVELS[i]['limits']['tie_margin'] for i in range(1, 11)]
     assert margins == sorted(margins, reverse=True)
-    assert [ai.LEVELS[i]['python'] for i in range(1, 11)] == [1, 1, 1, 2, 2, 2, 3, 3, 3, 3]
+    assert [ai.LEVELS[i]['tier'] for i in range(1, 11)] == [1, 1, 1, 2, 2, 2, 3, 3, 3, 3]
+    assert [ai.level_name(i) for i in (1, 5, 10)] == ['Easy', 'Medium', 'Hard']
 
 
 def test_best_move_at_every_dial_level():
-    with backend('native'):
+    b = Board()
+    b.move('e2', 'e4')
+    for level in (1, 2, 3, 4, 5, 6):       # the timed levels above 6 are the same code path
+        move = ai.best_move(b, level=level)
+        assert b.isLegal(*move), (level, move)
+
+
+def test_accepts_draw_when_worse_but_not_when_winning():
+    def position(pieces, white_to_move=True):
         b = Board()
-        b.move('e2', 'e4')
-        for level in (1, 2, 3, 4, 5, 6):       # the timed levels above 6 are the same code path
-            move = ai.best_move(b, level=level)
-            assert b.isLegal(*move), (level, move)
-    with backend('python'):
-        b = Board()
-        assert ai.best_move(b, level=1) is not None
+        b.board = [['0'] * 8 for _ in range(8)]
+        for square, piece in pieces.items():
+            b.setValue(square, piece)
+        for flag in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+            b.state[flag] = False
+        b.state["whiteTurn"] = white_to_move
+        return b
+    queen_up = position({'g1': 'K', 'a8': 'k', 'd4': 'Q', 'h2': 'P'})
+    assert not ai.accepts_draw(queen_up, ai_is_white=True)
+    assert ai.accepts_draw(queen_up, ai_is_white=False)
+    assert not ai.accepts_draw(Board(), ai_is_white=True)   # level, but the game has only begun
 
 
-def test_python_ai_is_used_when_the_engine_is_off():
-    with backend('python'):
-        b = Board()
-        assert ai.native_game(b) is None
-        move = ai.best_move(b, depth=1)
-        assert move is not None and not isinstance(move, ai.AIMove)
-
-
-def test_review_with_the_engine_finds_the_blunder():
+def test_review_finds_the_blunder():
     import review
-    with backend('native'):
-        assert review.default_depth() == review.NATIVE_REVIEW_DEPTH
-        moves = [(m[:2], m[2:], 'Q') for m in ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7']]
-        rv = review.review_moves(moves)
-        assert [r.label for r in rv][5] == 'Blunder' and rv[6].label == 'Best'
-        assert rv[6].san == 'Qxf7#'
+    moves = [(m[:2], m[2:], 'Q') for m in ['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7']]
+    rv = review.review_moves(moves)
+    assert [r.label for r in rv][5] == 'Blunder' and rv[6].label == 'Best'
+    assert rv[6].san == 'Qxf7#'

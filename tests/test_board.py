@@ -66,7 +66,7 @@ class TestColour:
 class TestPawnMoves:
     def test_initial_pawn_double(self):
         b = Board()
-        moves, attacks = b.legal('e2')
+        moves, attacks = b.legalFiltered('e2')
         assert 'e3' in moves
         assert 'e4' in moves
         assert len(attacks) == 0
@@ -74,24 +74,24 @@ class TestPawnMoves:
     def test_pawn_blocked(self):
         b = Board()
         b.setValue('e3', 'p')
-        moves, attacks = b.legal('e2')
+        moves, attacks = b.legalFiltered('e2')
         assert moves == []
 
     def test_pawn_capture(self):
         b = Board()
         b.setValue('d3', 'p')
-        moves, attacks = b.legal('e2')
+        moves, attacks = b.legalFiltered('e2')
         assert 'd3' in attacks
 
     def test_en_passant(self):
         b = play_moves(['e2e4', 'a7a6', 'e4e5', 'd7d5'])
         # After d7d5, en passant marker at d6
         assert b.name('d6') == 'X'
-        moves, attacks = b.legal('e5')
+        moves, attacks = b.legalFiltered('e5')
         assert 'd6' in attacks
 
     def test_promotion(self):
-        b = setup_board({'e7': 'P', 'e1': 'K', 'e8': 'k'})
+        b = setup_board({'e7': 'P', 'e1': 'K', 'h8': 'k'})
         b.move('e7', 'e8', False)
         assert b.name('e8') == 'Q'
 
@@ -105,34 +105,34 @@ class TestPawnMoves:
 class TestKnightMoves:
     def test_center_knight(self):
         b = setup_board({'d4': 'N', 'e1': 'K', 'e8': 'k'})
-        moves, attacks = b.legal('d4')
+        moves, attacks = b.legalFiltered('d4')
         expected = {'c2', 'e2', 'b3', 'f3', 'b5', 'f5', 'c6', 'e6'}
         assert set(moves) == expected
 
     def test_corner_knight(self):
         b = setup_board({'a1': 'N', 'e1': 'K', 'e8': 'k'})
-        moves, attacks = b.legal('a1')
+        moves, attacks = b.legalFiltered('a1')
         assert set(moves) == {'b3', 'c2'}
 
 
 class TestSlidingMoves:
     def test_rook_open_board(self):
         b = setup_board({'d4': 'R', 'e1': 'K', 'e8': 'k'})
-        moves, attacks = b.legal('d4')
+        moves, attacks = b.legalFiltered('d4')
         # 7 vertical (d1-d3, d5-d8) + 7 horizontal (a4-c4, e4-h4) = 14 minus squares with own pieces
         # e1 has king (not on d-file or rank 4) so all 14 empty squares reachable
         assert len(moves) == 14 - len(attacks)
 
     def test_bishop_blocked(self):
         b = setup_board({'c1': 'B', 'd2': 'P', 'e1': 'K', 'e8': 'k'})
-        moves, attacks = b.legal('c1')
+        moves, attacks = b.legalFiltered('c1')
         # d2 blocks one diagonal, b2 is open
         assert 'd2' not in moves
         assert 'b2' in moves
 
     def test_queen_combines_rook_and_bishop(self):
         b = setup_board({'d4': 'Q', 'e1': 'K', 'e8': 'k'})
-        moves, _ = b.legal('d4')
+        moves, _ = b.legalFiltered('d4')
         # Queen should reach both rook and bishop squares
         assert 'd8' in moves  # rook-like
         assert 'a7' in moves  # bishop-like
@@ -141,15 +141,9 @@ class TestSlidingMoves:
 class TestKingMoves:
     def test_basic_king_moves(self):
         b = setup_board({'e4': 'K', 'e8': 'k'})
-        moves, attacks = b.legal('e4')
-        # 8 adjacent squares + castling squares (c4 and g4 since rights are still True
-        # and e1 is empty, but king is on e4 not e1 so castle shouldn't apply)
-        # Actually castling checks the king's current square, and rights are True
-        # but the rooks aren't on a1/h1, so castling won't execute properly.
-        # The legal() method still adds them since it only checks empty squares + danger.
-        # legalFiltered would remove invalid ones. Just check the 8 adjacent are present.
-        adjacent = {'d3', 'e3', 'f3', 'd4', 'f4', 'd5', 'e5', 'f5'}
-        assert adjacent.issubset(set(moves))
+        moves, attacks = b.legalFiltered('e4')
+        # The 8 squares around it, and nothing else (no castling from e4)
+        assert set(moves) == {'d3', 'e3', 'f3', 'd4', 'f4', 'd5', 'e5', 'f5'}
 
     def test_king_cant_move_into_check(self):
         b = setup_board({'e1': 'K', 'e8': 'k', 'a5': 'r'})
@@ -166,7 +160,7 @@ class TestCastling:
         b = Board()
         b.setValue('f1', '0')
         b.setValue('g1', '0')
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'g1' in moves
 
     def test_queenside_castle(self):
@@ -174,7 +168,7 @@ class TestCastling:
         b.setValue('b1', '0')
         b.setValue('c1', '0')
         b.setValue('d1', '0')
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'c1' in moves
 
     def test_queenside_blocked_b_file(self):
@@ -182,7 +176,7 @@ class TestCastling:
         b.setValue('c1', '0')
         b.setValue('d1', '0')
         # b1 still has a knight - rook can't pass
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'c1' not in moves
 
     def test_cant_castle_through_check(self):
@@ -190,7 +184,7 @@ class TestCastling:
             'e1': 'K', 'h1': 'R', 'e8': 'k',
             'f8': 'r',  # black rook controls f1
         })
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'g1' not in moves  # f1 is under attack
 
     def test_cant_castle_while_in_check(self):
@@ -198,7 +192,7 @@ class TestCastling:
             'e1': 'K', 'h1': 'R', 'e8': 'k',
             'e7': 'r',  # black rook checks white king
         })
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'g1' not in moves
 
     def test_castle_revoked_after_king_moves(self):
@@ -208,7 +202,7 @@ class TestCastling:
         b.move('e1', 'f1', False)
         b.move('a7', 'a6', False)
         b.move('f1', 'e1', False)
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'g1' not in moves  # castle rights lost
 
     def test_castle_executes_rook_move(self):
@@ -225,7 +219,7 @@ class TestCastling:
         b.setValue('f8', '0')
         b.setValue('g8', '0')
         b.state["whiteTurn"] = False
-        moves, _ = b.legal('e8')
+        moves, _ = b.legalFiltered('e8')
         assert 'g8' in moves
 
     def test_castle_revoked_when_rook_captured(self):
@@ -238,13 +232,13 @@ class TestCastling:
         b.state["whiteTurn"] = False
         b.move('h8', 'h1', False)
         assert b.state["whiteCastle"] == False
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'g1' not in moves
 
     def test_no_castle_without_rook(self):
         # Rights still True but no rook on h1 - castling must not be offered
         b = setup_board({'e1': 'K', 'e8': 'k'})
-        moves, _ = b.legal('e1')
+        moves, _ = b.legalFiltered('e1')
         assert 'g1' not in moves
         assert 'c1' not in moves
 
@@ -419,20 +413,30 @@ class TestUndo:
         assert b.name('d7') == 'p'
 
 
-class TestDanger:
+class TestAttacks:
     def test_pawn_attacks_diagonally_only(self):
-        b = Board()
-        b.move('e2', 'e4', False)
-        danger = b.danger(False)  # squares attacked by white
-        assert 'e5' not in danger  # pawn doesn't attack forward
-        assert 'd5' in danger
-        assert 'f5' in danger
+        # A king may step in front of an enemy pawn, but not diagonally ahead of it
+        b = setup_board({'e4': 'P', 'e1': 'K', 'e6': 'k'})
+        b.state["whiteTurn"] = False
+        moves, _ = b.legalFiltered('e6')
+        assert 'e5' in moves
+        assert 'd5' not in moves and 'f5' not in moves
 
-    def test_king_not_recursive(self):
-        """Ensure danger() doesn't infinitely recurse through king moves."""
-        b = setup_board({'e1': 'K', 'e8': 'k'})
-        danger = b.danger(True)  # should not hang
-        assert 'd7' in danger  # black king attacks d7
+    def test_kings_keep_apart(self):
+        b = setup_board({'e4': 'K', 'e6': 'k'})
+        moves, _ = b.legalFiltered('e4')
+        assert set(moves) == {'d3', 'e3', 'f3', 'd4', 'f4'}
+
+    def test_other_sides_pieces_can_be_asked_about(self):
+        # White to move, but what could Black's knight do?
+        moves, attacks = Board().legalFiltered('g8')
+        assert set(moves) == {'f6', 'h6'} and attacks == []
+
+    def test_position_without_kings_has_no_moves(self):
+        b = setup_board({'d4': 'N', 'e6': 'q'})
+        assert b.legalFiltered('d4') == ([], [])
+        assert b.legalMoves() == [] and not b.isLegal('d4', 'e6') and not b.move('d4', 'e6')
+        assert not b.inCheck(True) and not b.inCheck(False)
 
 
 class TestEnPassant:
@@ -445,7 +449,7 @@ class TestEnPassant:
     def test_en_passant_expires(self):
         b = play_moves(['e2e4', 'a7a6', 'e4e5', 'd7d5', 'a2a3', 'a6a5'])
         # En passant opportunity expired (a move was made in between)
-        moves, attacks = b.legal('e5')
+        moves, attacks = b.legalFiltered('e5')
         assert 'd6' not in attacks
 
 
@@ -565,22 +569,6 @@ class TestFullGames:
 # ── Performance Tests ────────────────────────────────────────────────────
 
 class TestPerformance:
-    def test_legal_move_generation_speed(self):
-        """Generate legal moves for all pieces from starting position."""
-        b = Board()
-        start = time.perf_counter()
-        iterations = 100
-        for _ in range(iterations):
-            for r in range(8):
-                for c in range(8):
-                    sq = b.chessPos(r, c)
-                    if b.colour(sq) in (WHITE, BLACK):
-                        b.legal(sq)
-        elapsed = time.perf_counter() - start
-        per_iter = elapsed / iterations * 1000
-        print(f"\n  legal() all pieces x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/iter)")
-        assert elapsed < 5.0, f"legal() too slow: {elapsed:.1f}s"
-
     def test_legalFiltered_speed(self):
         """Generate filtered legal moves for all pieces from starting position."""
         b = Board()
@@ -596,77 +584,6 @@ class TestPerformance:
         per_iter = elapsed / iterations * 1000
         print(f"\n  legalFiltered() all pieces x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/iter)")
         assert elapsed < 30.0, f"legalFiltered() too slow: {elapsed:.1f}s"
-
-    def test_danger_speed(self):
-        """Compute danger squares."""
-        b = Board()
-        start = time.perf_counter()
-        iterations = 100
-        for _ in range(iterations):
-            b.danger(True)
-            b.danger(False)
-        elapsed = time.perf_counter() - start
-        per_iter = elapsed / iterations * 1000
-        print(f"\n  danger() both sides x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/iter)")
-        assert elapsed < 5.0, f"danger() too slow: {elapsed:.1f}s"
-
-    def test_check_mate_detection_speed(self):
-        """Check mate/draw detection speed from starting position."""
-        b = Board()
-        start = time.perf_counter()
-        iterations = 10
-        for _ in range(iterations):
-            b.isMate(True)
-            b.isMate(False)
-            b.isDraw(True)
-            b.isDraw(False)
-        elapsed = time.perf_counter() - start
-        per_iter = elapsed / iterations * 1000
-        print(f"\n  isMate+isDraw both sides x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/iter)")
-        assert elapsed < 30.0, f"mate/draw detection too slow: {elapsed:.1f}s"
-
-    def test_full_game_simulation_speed(self):
-        """Play fool's mate 100 times."""
-        start = time.perf_counter()
-        iterations = 100
-        for _ in range(iterations):
-            b = Board()
-            b.move('f2', 'f3')
-            b.move('e7', 'e5')
-            b.move('g2', 'g4')
-            b.move('d8', 'h4')
-            assert b.isMate(True)
-        elapsed = time.perf_counter() - start
-        per_iter = elapsed / iterations * 1000
-        print(f"\n  fool's mate game x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/game)")
-        assert elapsed < 10.0, f"game simulation too slow: {elapsed:.1f}s"
-
-    def test_deepcopy_speed(self):
-        """Benchmark deepcopy which is used heavily for move validation."""
-        b = Board()
-        start = time.perf_counter()
-        iterations = 1000
-        for _ in range(iterations):
-            deepcopy(b)
-        elapsed = time.perf_counter() - start
-        per_iter = elapsed / iterations * 1000
-        print(f"\n  deepcopy(Board) x{iterations}: {elapsed:.3f}s ({per_iter:.2f}ms/copy)")
-        assert elapsed < 5.0, f"deepcopy too slow: {elapsed:.1f}s"
-
-    def test_undo_speed(self):
-        """Benchmark undo operations."""
-        moves = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6']
-        start = time.perf_counter()
-        iterations = 100
-        for _ in range(iterations):
-            b = play_moves(moves)
-            for _ in range(len(moves)):
-                b.back()
-        elapsed = time.perf_counter() - start
-        per_iter = elapsed / iterations * 1000
-        print(f"\n  play 6 moves + undo all x{iterations}: {elapsed:.3f}s ({per_iter:.1f}ms/cycle)")
-        assert elapsed < 10.0, f"undo too slow: {elapsed:.1f}s"
-
 
 class TestMoveValidation:
     """move() must reject anything that isn't a legal move (the CLI relies on this)."""
@@ -702,7 +619,7 @@ class TestMoveValidation:
     def test_no_castle_from_non_home_square(self):
         # Rights flags still set, rook two squares right - but king isn't on e1
         b = setup_board({'e4': 'K', 'h4': 'R', 'e8': 'k'})
-        moves, _ = b.legal('e4')
+        moves, _ = b.legalFiltered('e4')
         assert 'g4' not in moves
 
 
