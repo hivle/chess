@@ -8,6 +8,7 @@ import threading
 from game import Board
 import ai
 import engine_web
+import livestate
 from ai import best_move, accepts_draw, AIMove
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
 # Import pygame's parts by name: "from pygame import *" leaves some of them
@@ -852,6 +853,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             self.drawToast()
         self.updateCaption()
         display.flip()
+        livestate.autosave(self)  # browser only: for carrying on in a new tab
 
 
 async def main_async():
@@ -869,6 +871,7 @@ async def main_async():
                                  "Reload the page to try again.")
             return
     g1 = play(True, flip=False, ai_depth=0)  # the menu sets side and AI level
+    livestate.resume(g1)  # browser only: carry on from another tab, if the site asked for that
     clock = time.Clock()
     while g1.running:
         dt = clock.tick(60)  # cap at 60 FPS so the loop doesn't max out a CPU core

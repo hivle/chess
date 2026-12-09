@@ -128,6 +128,7 @@ How the pieces fit:
 | `game.py` | `Board`, the class the rest of the game uses. The engine decides the rules; Python keeps the game record: undo/redo, move notation, PGN, the repetition list. |
 | `ai.py`, `review.py` | Difficulty levels and Game Review, on top of the engine's search |
 | `play.py`, `ui_*.py` | The pygame window: board and game loop in `play.py`; menu, saved games, review screens and sound in their own files |
+| `livestate.py` | Browser only: keeps the current state in the browser's storage, so the game can carry on where it was when the site opens it in a new tab |
 | `sounds/`, `make_sounds.py` | The sound effects. They are generated from scratch by `make_sounds.py` (decaying tones and a little noise), so there are no outside audio files here |
 | `lite/` | The lite version: HTML, CSS and JavaScript on the same WebAssembly engine |
 

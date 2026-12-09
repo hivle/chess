@@ -41,7 +41,7 @@ def version() -> str:
 
 OUT = os.path.join(BUILD, f'chess_{version()}')
 CODE = ['play.py', 'ui_common.py', 'ui_menu.py', 'ui_saves.py', 'ui_review.py', 'ui_sound.py',
-        'game.py', 'ai.py', 'review.py', 'savegames.py', 'engine_web.py']
+        'game.py', 'ai.py', 'review.py', 'savegames.py', 'engine_web.py', 'livestate.py']
 ENGINE_SOURCES = ['engine/chess.cc', 'engine/posn.cc', 'native/chess_capi.cc', 'native/search.cc', 'native/book.cc']
 ENGINE_WEB = os.path.join(HERE, 'native', 'web')
 ASSETS = ['style', 'Fonts', 'sounds']

@@ -165,12 +165,16 @@ def _countMoves(text: str) -> int:
 def read_info(path: str) -> SaveInfo:
     """Summary of one save, read cheaply (without replaying the moves)."""
     with open(path, encoding='utf-8') as f:
-        text = f.read()
+        return text_info(f.read(), path)
+
+
+def text_info(text: str, path: str | None = None) -> SaveInfo:
+    """Summary of a save from its PGN text (path: the file it is in, if any)."""
     h = _headers(text)
     try:
         saved = datetime.datetime.strptime(f"{h['Date']} {h.get('Time', '00:00:00')}", "%Y.%m.%d %H:%M:%S")
     except (KeyError, ValueError):
-        saved = datetime.datetime.fromtimestamp(os.path.getmtime(path))
+        saved = datetime.datetime.fromtimestamp(os.path.getmtime(path)) if path else datetime.datetime.now()
     return SaveInfo(path, saved, h.get("White", "White"), h.get("Black", "Black"),
                     h.get("Result", "*"), _countMoves(text), h)
 
@@ -188,19 +192,25 @@ def list_saves(base: str) -> list[SaveInfo]:
     return sorted(saves, key=lambda s: s.saved, reverse=True)
 
 
-def save_game(base: str, board: Board, path: str | None = None, result: str | None = None,
-              white: str = "White", black: str = "Black", mode: int = 0, playerWhite: bool = True,
-              timeControl: int | None = None, clocks=None, level: int | None = None) -> str:
-    """Write the game to path (a new file if None) and return the path."""
+def game_pgn(board: Board, result: str | None = None,
+             white: str = "White", black: str = "Black", mode: int = 0, playerWhite: bool = True,
+             timeControl: int | None = None, clocks=None, level: int | None = None) -> str:
+    """The game as the PGN text of a save, with the headers described above."""
     extra = {"Mode": MODES.get(mode, "2 Player"), "Player": "White" if playerWhite else "Black",
              "TimeControl": str(timeControl) if timeControl else "-"}
     if mode and level:
         extra["AILevel"] = str(level)
     if clocks and clocks[0] is not None:
         extra["WhiteClock"], extra["BlackClock"] = f"{clocks[0]:.1f}", f"{clocks[1]:.1f}"
+    return board.toPGN(result, white, black, extra)
+
+
+def save_game(base: str, board: Board, path: str | None = None, result: str | None = None, **details) -> str:
+    """Write the game to path (a new file if None) and return the path.
+    details: who played and how, as for game_pgn()."""
     path = path or _freeName(folder(base), datetime.datetime.now())
     with open(path, 'w', encoding='utf-8') as f:
-        f.write(board.toPGN(result, white, black, extra))
+        f.write(game_pgn(board, result, **details))
     _keepInBrowser(path)
     return path
 
