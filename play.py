@@ -251,6 +251,26 @@ class play:
         self.screen = display.set_mode((w, h), RESIZABLE)
         self.layout(w, h)
 
+    def fitBrowser(self):
+        """Browser only: keep the game exactly as big as the page it is shown in.
+
+        The resize events a browser sends can carry sizes with a different shape from the
+        page, which left grey bars beside the game. So read the page's size directly, draw
+        at that size, and stretch the canvas over the whole page."""
+        import platform
+        window = getattr(platform, 'window', None)  # only there in a real browser
+        if window is None:
+            return
+        w, h = int(window.innerWidth), int(window.innerHeight)
+        if w < 160 or h < 180:  # the page is hidden or not laid out yet
+            return
+        if (w, h) != self.screen.get_size():
+            self.screen = display.set_mode((w, h), RESIZABLE)
+            self.layout(w, h)
+        style = window.canvas.style
+        if style.width != f"{w}px" or style.height != f"{h}px":
+            style.width, style.height = f"{w}px", f"{h}px"
+
     def cell(self, col: int, row: int) -> tuple[int, int]:
         """Top-left pixel of a board cell, counted on screen (row 0 = top)."""
         return self.ox + col * self.square, self.oy + row * self.square
@@ -1370,7 +1390,7 @@ class play:
         for e in event.get():
             if e.type == QUIT:
                 self.running = False
-            elif e.type == VIDEORESIZE:
+            elif e.type == VIDEORESIZE and not WEB:  # the browser version sizes itself in fitBrowser()
                 self.resize(e.w, e.h)
             elif e.type == MOUSEBUTTONDOWN and e.button == 3:
                 self._clearSelection()
@@ -1423,6 +1443,8 @@ class play:
         self.click = pressed and not self.mbhold  # only a new press counts
         self.mbhold = pressed
         self.handleEvents()
+        if WEB:
+            self.fitBrowser()
         # Time the AI spent thinking inside the last frame is already on its clock
         dt_ms, self.searchMs = max(0, dt_ms - self.searchMs), 0
         side = self.side
