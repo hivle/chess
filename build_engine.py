@@ -4,6 +4,8 @@ the game loads with ctypes:
 
     python build_engine.py          # -> native/build/libchessengine.so (.dylib on Mac, chessengine.dll on Windows)
     python build_engine.py --check  # also load it and run a quick self-test
+    python build_engine.py --uci    # also build native/build/chess_uci, the engine as a
+                                    # UCI program for chess GUIs and engine-vs-engine matches
 
 Needs a C++17 compiler: g++ or clang++ (on Windows, MinGW-w64 g++, e.g. from MSYS2).
 Set the CXX environment variable to choose one. The game needs this library;
@@ -56,6 +58,37 @@ def build(quiet: bool = False) -> str:
     return out
 
 
+def uci_name() -> str:
+    return 'chess_uci.exe' if sys.platform == 'win32' else 'chess_uci'
+
+
+def build_uci() -> str:
+    """Build the engine as a UCI program (native/uci.cc): it plugs into chess
+    GUIs and plays other engines. The game itself doesn't need it."""
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, uci_name())
+    cmd = [find_compiler(), '-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow', '-pthread']
+    if sys.platform == 'win32':
+        cmd += ['-static', '-static-libgcc', '-static-libstdc++']
+    if os.environ.get('WERROR'):
+        cmd.append('-Werror')
+    cmd += [os.path.join(HERE, s) for s in SOURCES + ['native/uci.cc']] + ['-o', out]
+    print(' '.join(cmd))
+    subprocess.run(cmd, check=True)
+    print(f"Built {out}")
+    return out
+
+
+def check_uci(path: str):
+    """Ask the UCI program for a move from the starting position."""
+    reply = subprocess.run([path], input="uci\nisready\nposition startpos moves e2e4\ngo depth 4\nquit\n",
+                           capture_output=True, text=True, timeout=60, check=True).stdout
+    assert 'uciok' in reply and 'readyok' in reply, reply
+    best = [line for line in reply.splitlines() if line.startswith('bestmove ')]
+    assert best and len(best[0].split()[1]) == 4, reply
+    print(f"UCI self-test OK: 1. e4, {best[0]}")
+
+
 def check():
     """Load the library and make sure it plays chess."""
     sys.path.insert(0, HERE)
@@ -76,3 +109,7 @@ if __name__ == '__main__':
     build()
     if '--check' in sys.argv:
         check()
+    if '--uci' in sys.argv:
+        program = build_uci()
+        if '--check' in sys.argv:
+            check_uci(program)
