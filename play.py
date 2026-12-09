@@ -588,8 +588,11 @@ class play:
         visible = max(1, (listBottom - listTop) // rowH)
         self.saveRows = {}  # index -> rect, for tests
         if not self.saves:
-            msg = self.small.render("No saved games yet - press S in a game", False, brown)
-            self.screen.blit(msg, ((self.width - msg.get_width()) // 2, listTop + rowH))
+            y = listTop + rowH
+            for line in ("No saved games yet", "Press S during a game to save"):
+                msg = self.small.render(line, False, brown)
+                self.screen.blit(msg, ((self.width - msg.get_width()) // 2, y))
+                y += msg.get_height() + 8
             return
         # keep the selection on screen
         self.saveScroll = max(0, min(self.saveScroll, len(self.saves) - visible))
