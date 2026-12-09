@@ -76,14 +76,27 @@ Click a piece to see its legal moves highlighted (green dots = free, red border 
 The same engine, compiled to WebAssembly, with the board drawn by `web/index.html`.
 Every push to `main` builds it and publishes it to GitHub Pages (see `.github/workflows/web.yml`).
 
-To build it yourself you need [Emscripten](https://emscripten.org/docs/getting_started/downloads.html):
+A start screen asks who you want to play and with which color:
+- **A person**: two players share the screen; the board faces the color you pick.
+- **Stockfish**: play the computer, at level 1 (beginner) to 8 (full strength).
+  Against Stockfish, **Undo** takes back its reply too, so it is your turn again.
+
+Your choices are remembered for next time. Click or tap to select and move.
+**Undo** (`Z`) and **New game** (`N`) are buttons under the board; New game brings back the
+start screen (with **Back to game** if you opened it by mistake).
+
+To build it yourself you need [Emscripten](https://emscripten.org/docs/getting_started/downloads.html) and `curl`:
 
 ```bash
 make web                               # result is in build/web/
 python3 -m http.server -d build/web    # then open http://localhost:8000
 ```
 
-Click or tap to select and move. **Undo** (`Z`) and **New game** (`N`) are buttons under the board.
+The computer opponent is [Stockfish](https://stockfishchess.org) 19, using the single-threaded
+"lite" WebAssembly build from [Stockfish.js](https://github.com/nmrugg/stockfish.js) (about 1.8 MB),
+which runs on any static host. Stockfish is free software under the GNU GPL v3. It is not stored in
+this repo: `make web` downloads it with `web/fetch-stockfish.sh`, which checks every file against a
+pinned checksum, and the build includes Stockfish's license next to it.
 
 ## Rules supported
 

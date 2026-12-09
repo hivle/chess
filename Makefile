@@ -53,14 +53,20 @@ test: tests
 %.o: %.cc $(HEADERS)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-# Browser version: the engine compiled to WebAssembly plus web/index.html.
-# Needs Emscripten (em++). The result is in build/web/; serve that folder to play.
+# Browser version: the engine compiled to WebAssembly plus web/index.html, with Stockfish
+# as the computer opponent. Needs Emscripten (em++) and curl.
+# The result is in build/web/; serve that folder to play.
 WEB_EXPORTS = _chess_reset,_chess_piece,_chess_white_to_move,_chess_result,_chess_in_check,_chess_king,_chess_moves,_chess_move_at,_chess_move,_chess_undo
-web: $(CORE_SRC) web/web.cc web/index.html $(HEADERS)
+web: $(CORE_SRC) web/web.cc web/index.html $(HEADERS) build/web/stockfish-19-lite-single.js
 	mkdir -p build/web
 	em++ -std=c++17 -O2 -I. $(CORE_SRC) web/web.cc -o build/web/chess.js \
 		-sENVIRONMENT=web -sEXPORTED_FUNCTIONS=$(WEB_EXPORTS)
 	cp web/index.html build/web/
+
+# Stockfish, the computer opponent: downloaded once (not stored in the repo) and checked
+# against pinned checksums. See web/fetch-stockfish.sh.
+build/web/stockfish-19-lite-single.js: web/fetch-stockfish.sh
+	sh web/fetch-stockfish.sh build/web
 
 clean:
 	rm -f chess chess-gui tests *.o
