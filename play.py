@@ -71,6 +71,46 @@ def load_spritesheet(path):
     return images
 
 
+class PixelFont:
+    """The game's pixel font, drawn so its squares always join up.
+
+    The font builds letters from squares 1/10 of the text height. At sizes
+    that aren't a multiple of 10 the squares don't land on whole pixels and
+    thin gaps show through the letters. So: sizes of 20 and up snap to the
+    nearest multiple of 10, and smaller text is drawn at size 10 (one pixel
+    per square) and scaled up without smoothing."""
+    GRID = 10
+    _fonts = {}  # (path, size) -> pygame Font, shared between instances
+
+    def __init__(self, path: str, size: int):
+        if size >= 2 * self.GRID:
+            native = max(2, round(size / self.GRID)) * self.GRID
+            self.scale = 1.0
+        else:
+            native = self.GRID
+            self.scale = max(1.0, size / self.GRID)
+        key = (path, native)
+        if key not in PixelFont._fonts:
+            PixelFont._fonts[key] = font.Font(path, native)
+        self.font = PixelFont._fonts[key]
+
+    def _scaled(self, n: int) -> int:
+        return max(1, round(n * self.scale))
+
+    def render(self, text, antialias, colour):
+        surf = self.font.render(text, False, colour)  # never smoothed
+        if self.scale == 1.0:
+            return surf
+        return transform.scale(surf, (self._scaled(surf.get_width()), self._scaled(surf.get_height())))
+
+    def size(self, text):
+        w, h = self.font.size(text)
+        return self._scaled(w), self._scaled(h)
+
+    def get_height(self):
+        return self._scaled(self.font.get_height())
+
+
 def formatTime(seconds: float) -> str:
     seconds = max(0, int(seconds + 0.999))  # round up: show 0:00 only when it's really out
     return f"{seconds // 60}:{seconds % 60:02d}"
@@ -174,11 +214,11 @@ class play:
         for letter, name in names.items():
             self.pieceImages[letter] = scaled[name]
             self.pieceImages[letter.lower()] = scaled[name + '1']
-        self.text = font.Font(self.fontPath, max(12, self.square // 2))
-        self.small = font.Font(self.fontPath, max(10, self.bar * 9 // 20))
-        self.medium = font.Font(self.fontPath, max(12, self.square * 3 // 10))
-        self.badgeFont = font.Font(self.fontPath, max(8, self.square * 11 // 50))
-        self.titleFont = font.Font(self.fontPath, max(24, self.square))
+        self.text = PixelFont(self.fontPath, max(12, self.square // 2))
+        self.small = PixelFont(self.fontPath, max(10, self.bar * 9 // 20))
+        self.medium = PixelFont(self.fontPath, max(12, self.square * 3 // 10))
+        self.badgeFont = PixelFont(self.fontPath, max(8, self.square * 11 // 50))
+        self.titleFont = PixelFont(self.fontPath, max(24, self.square))
         self._makeMenuBackground(w, h)
         self._makeHighlights()
         self.dim = Surface((self.size, self.size), SRCALPHA)
@@ -504,7 +544,7 @@ class play:
         self.screen.fill(self.white)
         brown, light = (84, 54, 36), (240, 225, 200)
         pad = max(10, self.width // 40)
-        title = self.text.render("Saved Games", True, brown)
+        title = self.text.render("Saved Games", False, brown)
         self.screen.blit(title, ((self.width - title.get_width()) // 2, pad))
         top = pad * 2 + title.get_height()
         mx, my = mouse.get_pos()
@@ -519,7 +559,7 @@ class play:
                    ("Back", self.closeSaves, False)]
         bpad, gap = self.square // 5, self.square // 5
         for f in (self.medium, self.small):  # smaller text if the buttons don't fit
-            surfs = [f.render(b[0], True, light) for b in buttons]
+            surfs = [f.render(b[0], False, light) for b in buttons]
             widths = [s.get_width() + bpad * 2 for s in surfs]
             if sum(widths) + gap * (len(buttons) - 1) <= self.width - pad * 2:
                 break
@@ -548,8 +588,11 @@ class play:
         visible = max(1, (listBottom - listTop) // rowH)
         self.saveRows = {}  # index -> rect, for tests
         if not self.saves:
-            msg = self.small.render("No saved games yet - press S during a game to save", True, brown)
-            self.screen.blit(msg, ((self.width - msg.get_width()) // 2, listTop + rowH))
+            y = listTop + rowH
+            for line in ("No saved games yet", "Press S during a game to save"):
+                msg = self.small.render(line, False, brown)
+                self.screen.blit(msg, ((self.width - msg.get_width()) // 2, y))
+                y += msg.get_height() + 8
             return
         # keep the selection on screen
         self.saveScroll = max(0, min(self.saveScroll, len(self.saves) - visible))
@@ -572,10 +615,10 @@ class play:
                 self.saveSel = i
             when = info.saved.strftime("%d %b %Y  %H:%M")
             self.screen.blit(self._renderText(when, brown), (rect.x + 10, rect.y + 6))
-            res = self.small.render(info.resultText(), True,
+            res = self.small.render(info.resultText(), False,
                                     (60, 120, 40) if info.result == '*' else brown)
             self.screen.blit(res, (rect.right - 10 - res.get_width(), rect.y + 6))
-            desc = self.small.render(self._plain(info.describe()), True, (130, 100, 75))
+            desc = self.small.render(self._plain(info.describe()), False, (130, 100, 75))
             self.screen.blit(desc, (rect.x + 10, rect.y + 8 + self.small.get_height()))
         if len(self.saves) > visible:  # simple scrollbar
             trackH = visible * rowH
@@ -632,8 +675,8 @@ class play:
     def _menu_button(self, label, y, mx, my, clicked,
                      colour=(255, 255, 255), hoverColour=(230, 230, 230)):
         """Draw a centered menu button, return True if clicked."""
-        normal = self.text.render(label, True, colour)
-        hover = self.text.render(label, True, hoverColour)
+        normal = self.text.render(label, False, colour)
+        hover = self.text.render(label, False, hoverColour)
         x = (self.width - normal.get_width()) // 2
         rect = Rect(x, y, normal.get_width() + 10, normal.get_height())
         is_hover = rect.collidepoint(mx, my)
@@ -689,8 +732,8 @@ class play:
 
     def _shadowText(self, fnt, text, colour, pos):
         x, y = pos
-        self.screen.blit(fnt.render(text, True, (10, 6, 3)), (x + 3, y + 3))
-        surf = fnt.render(text, True, colour)
+        self.screen.blit(fnt.render(text, False, (10, 6, 3)), (x + 3, y + 3))
+        surf = fnt.render(text, False, colour)
         self.screen.blit(surf, (x, y))
         return surf
 
@@ -879,7 +922,7 @@ class play:
             return
         self.screen.blit(self.dim, (self.ox, self.oy))
         headline, detail = self.gameOverText
-        big = self.text.render(headline, True, (255, 255, 255))
+        big = self.text.render(headline, False, (255, 255, 255))
         cx, cy = self.ox + self.size // 2, self.oy + self.size // 2
         # Dark panel behind the text and buttons so they read clearly over pieces
         panelW = min(self.size - self.square // 2, max(big.get_width(), self.square * 5) + self.square)
@@ -891,7 +934,7 @@ class play:
         self.screen.blit(big, (cx - big.get_width() // 2, cy - big.get_height()))
         y = cy + 4
         if detail:
-            sub = self.small.render(detail, True, (235, 220, 200))
+            sub = self.small.render(detail, False, (235, 220, 200))
             self.screen.blit(sub, (cx - sub.get_width() // 2, y))
             y += sub.get_height()
 
@@ -900,7 +943,7 @@ class play:
         if not WEB:  # in a browser tab, "exit" would just freeze the page
             buttons.append(("Exit", self.exit))
         padX, padY, gap = self.square // 4, self.square // 8, self.square // 4
-        labels = [self.medium.render(label, True, (240, 225, 200)) for label, _ in buttons]
+        labels = [self.medium.render(label, False, (240, 225, 200)) for label, _ in buttons]
         widths = [s.get_width() + padX * 2 for s in labels]
         h = labels[0].get_height() + padY * 2
         x = cx - (sum(widths) + gap * (len(buttons) - 1)) // 2
@@ -916,7 +959,7 @@ class play:
                 self.click = False
                 action()
             x += w + gap
-        hint = self.small.render("or press left arrow to undo", True, (190, 170, 145))
+        hint = self.small.render("or press left arrow to undo", False, (190, 170, 145))
         self.screen.blit(hint, (cx - hint.get_width() // 2, y + h + self.square // 6))
 
     def goToMenu(self):
@@ -1070,7 +1113,7 @@ class play:
                        [(cx - r * 0.45, cy), (cx - r * 0.1, cy + r * 0.4), (cx + r * 0.5, cy - r * 0.4)], w)
         else:
             text = {"Excellent": "!", "Inaccuracy": "?!", "Mistake": "?", "Blunder": "??"}[label]
-            s = self.badgeFont.render(text, True, white)
+            s = self.badgeFont.render(text, False, white)
             self.screen.blit(s, (cx - s.get_width() // 2, cy - s.get_height() // 2))
 
     def drawReviewMarks(self):
@@ -1093,7 +1136,7 @@ class play:
         panel = Surface((w, h), SRCALPHA)
         draw.rect(panel, (25, 16, 10, 225), panel.get_rect(), border_radius=self.square // 5)
         self.screen.blit(panel, (x0, y0))
-        title = self.medium.render("Game Review", True, (255, 255, 255))
+        title = self.medium.render("Game Review", False, (255, 255, 255))
         self.screen.blit(title, (x0 + (w - title.get_width()) // 2, y0 + lh // 2))
         y = y0 + lh // 2 + title.get_height() + lh // 2
         pad = self.square // 3
@@ -1102,14 +1145,14 @@ class play:
         def row(name, wText, bText, colour=(235, 220, 200), dot=None):
             if dot:
                 draw.circle(self.screen, dot, (x0 + pad, y + self.small.get_height() // 2), 5)
-            s = self.small.render(name, True, colour)
+            s = self.small.render(name, False, colour)
             self.screen.blit(s, (x0 + pad + (14 if dot else 0), y))
             for text, cx in ((wText, colW), (bText, colB)):
-                t = self.small.render(text, True, colour)
+                t = self.small.render(text, False, colour)
                 self.screen.blit(t, (cx - t.get_width() // 2, y))
 
         if done < total:
-            s = self.small.render(f"Analysing move {done + 1} of {total}...", True, (235, 220, 200))
+            s = self.small.render(f"Analysing move {done + 1} of {total}...", False, (235, 220, 200))
             self.screen.blit(s, (x0 + (w - s.get_width()) // 2, y))
             y += lh
             barW = w - pad * 2
@@ -1141,7 +1184,7 @@ class play:
         midY = y + stripH + (self.bar - stripH) // 2
 
         # Exit button, right edge
-        surf = self.small.render("Exit", True, self.barText)
+        surf = self.small.render("Exit", False, self.barText)
         w = surf.get_width() + pad
         x = self.width - pad - w
         rect = Rect(x, y + stripH + 3, w, self.bar - stripH - 6)
@@ -1189,7 +1232,7 @@ class play:
             parts.append((self.reviewResultText, self.barText))
         x = pad
         for text, colour in parts:
-            s = self.small.render(text, True, colour)
+            s = self.small.render(text, False, colour)
             if x + s.get_width() > controlsLeft - pad:
                 break
             self.screen.blit(s, (x, midY - s.get_height() // 2))
@@ -1226,12 +1269,12 @@ class play:
         x = self.width - pad
         for label, action in buttons:
             disabled = self.gameEnded and action in (self.offerDraw, self.resign)
-            surf = self.small.render(label, True, self.barText)
+            surf = self.small.render(label, False, self.barText)
             w = surf.get_width() + pad
             rect = Rect(x - w, y + 4, w, self.bar - 8)
             hover = rect.collidepoint(mx, my) and not disabled
             draw.rect(self.screen, (95, 66, 45) if hover else (72, 48, 32), rect, border_radius=4)
-            surf = self.small.render(label, True, self.barDim if disabled else self.barText)
+            surf = self.small.render(label, False, self.barDim if disabled else self.barText)
             self.screen.blit(surf, (rect.x + pad // 2, y + (self.bar - surf.get_height()) // 2))
             if hover and self.click:
                 self.click = False
@@ -1261,8 +1304,8 @@ class play:
         """Render status-bar text. The pixel font has no ':' glyph, so colons
         (in clock times) are drawn as two small square dots instead."""
         if ':' not in text:
-            return self.small.render(text, True, colour)
-        parts = [self.small.render(t, True, colour) for t in text.split(':')]
+            return self.small.render(text, False, colour)
+        parts = [self.small.render(t, False, colour) for t in text.split(':')]
         h = max(s.get_height() for s in parts)
         dot = max(2, h // 8)
         gapW = dot * 3
@@ -1281,7 +1324,7 @@ class play:
         """Short message near the bottom of the board (or at height y)."""
         if not self.toastText or time.get_ticks() > self.toastUntil:
             return
-        surf = self.small.render(self.toastText, True, (255, 255, 255))
+        surf = self.small.render(self.toastText, False, (255, 255, 255))
         w, h = surf.get_width() + 24, surf.get_height() + 14
         x = self.ox + (self.size - w) // 2
         if y is None:
