@@ -5,11 +5,11 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 
 | Playing the AI | Title screen |
 |---|---|
-| ![Game against the AI: selected bishop with its moves in green and a capture in red](screenshots/0.png) | ![Title screen with a demo game in the background](screenshots/menu.png) |
+| ![Game against the AI: selected bishop with its moves in green and a capture in red](screenshots/0.png) | ![Title screen with a demo game in the background and the AI level dial](screenshots/menu.png) |
 
 | Game Review | Review summary |
 |---|---|
-| ![Game Review marking a blunder, with an arrow showing the better move](screenshots/review.png) | ![Game Review summary with accuracy and move grades](screenshots/review_summary.png) |
+| ![Game Review marking 3...Nf6 as a blunder, with an arrow showing the move that stops the mate](screenshots/review.png) | ![Game Review summary with accuracy and move grades](screenshots/review_summary.png) |
 
 ## Play in your browser
 **https://hivle.github.io/chess/** — no download. The same pygame game runs in the browser using [pygbag](https://pygame-web.github.io/). The first visit downloads about 10–20 MB; after that it loads faster.
