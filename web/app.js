@@ -789,6 +789,7 @@ class App {
       this.drawReviewMarks();
       if (this.reviewIndex === 0) this.drawReviewSummary();
       this.reviewBar();
+      this.drawPanel();
       this.drawToast();
       this.moveSound();
     } else {
@@ -802,6 +803,7 @@ class App {
       this.checkGameOver();
       if (this.gameEnded) this.drawGameOver();
       this.statusBar();
+      this.drawPanel();
       this.drawToast();
     }
     this.updateCaption();

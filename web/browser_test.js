@@ -109,6 +109,8 @@ async function main() {
              selected: a.selectedSquare, targets: a.tempresult.length + a.tempattack.length, title: document.title };
   });
 
+  check('a computer-shaped window is all board, as on the desktop', (await app(() => window.chessApp.panelArea())) === null);
+
   // --- Title screen: switches and the dial ---
   await wait(300);
   await shot('web_menu');
@@ -252,6 +254,7 @@ async function main() {
     const a = window.chessApp, c = document.getElementById('canvas');
     return { size: a.size, width: a.width, canvas: [c.width, c.height], scroll: document.documentElement.scrollWidth };
   });
+  check('a tall window has room for the panel under the board', (await app(() => window.chessApp.panelArea())) !== null);
   check('the game refits a phone screen', s.width === 390 && s.size === 384 && s.canvas[0] === 390 && s.scroll <= 390,
     JSON.stringify(s));
   const phone = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
@@ -275,6 +278,38 @@ async function main() {
   await tap(await toPage(await cell('e2')));
   await tap(await toPage(await cell('e4')));
   check('taps play moves on a touch screen', (await css(() => window.chessApp.new.moveText())) === '1. e4');
+  // The space under the board on a phone: buttons for what a keyboard does, and the moves
+  const panelTap = async (group, name) => tap(await toPage(await css(([g, n]) => {
+    const r = window.chessApp[g][n];
+    return [r.x + r.w / 2, r.y + r.h / 2];
+  }, [group, name])));
+  await tap(await toPage(await cell('e7'))); await tap(await toPage(await cell('e5')));
+  let panel = await css(() => ({ buttons: Object.keys(window.chessApp.panelButtons).join(' '),
+                                 moves: Object.keys(window.chessApp.panelMoves).length }));
+  check('a phone gets buttons and a move list under the board', panel.buttons === 'Undo Redo Flip Sound Menu' && panel.moves === 2,
+    JSON.stringify(panel));
+  await panelTap('panelButtons', 'Undo');
+  check('Undo button', (await css(() => window.chessApp.new.moveText())) === '1. e4');
+  await panelTap('panelButtons', 'Redo');
+  check('Redo button', (await css(() => window.chessApp.new.moveText())) === '1. e4 e5');
+  await panelTap('panelButtons', 'Flip');
+  check('Flip button', await css(() => window.chessApp.flip));
+  await panelTap('panelButtons', 'Flip');
+  await panelTap('panelButtons', 'Sound');
+  check('Sound button', (await css(() => window.chessApp.sounds.enabled)) === false);
+  await panelTap('panelButtons', 'Sound');
+  for (const [from, to] of [['d1', 'h5'], ['b8', 'c6'], ['f1', 'c4'], ['g8', 'f6'], ['h5', 'f7']]) {
+    await tap(await toPage(await cell(from))); await tap(await toPage(await cell(to)));
+  }
+  if (shots) await touch.screenshot({ path: path.join(shots, 'web_phone_game.png') });
+  await panelTap('gameOverButtons', 'Review');
+  await touch.waitForFunction(() => window.chessApp.reviewResults.length === 7, null, { timeout: 30000 });
+  await panelTap('panelMoves', '6');
+  check('in a review, tapping a move in the list jumps to it', (await css(() => window.chessApp.reviewIndex)) === 6);
+  await touch.waitForTimeout(200);
+  if (shots) await touch.screenshot({ path: path.join(shots, 'web_phone_review.png') });
+  await panelTap('panelButtons', 'Menu');
+  check('Menu button', await css(() => window.chessApp.m));
   if (shots) await touch.screenshot({ path: path.join(shots, 'web_phone.png') });
   await phone.close();
 

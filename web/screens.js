@@ -685,6 +685,128 @@ Object.assign(App.prototype, {
   },
 });
 
+// ══ The panel under the board (tall screens, e.g. a phone held upright) ════
+// The desktop game leaves this space empty. Here it holds what a phone has no
+// keys for - undo, redo, flip, sound, menu - and the list of moves.
+
+Object.assign(App.prototype, {
+
+  // Top and height of the free space under the status bar; null if there isn't enough
+  panelArea() {
+    const top = this.oy + this.size + this.bar;
+    const height = this.height - top;
+    return height >= this.bar * 3 ? [top, height] : null;
+  },
+
+  drawPanel() {
+    this.panelButtons = {};
+    this.panelMoves = {};   // move number (1 = White's first) -> rect, for taps and tests
+    const area = this.panelArea();
+    if (!area) return;
+    const [top, height] = area;
+    const pad = fl(this.bar / 3);
+    const mx = this.mouse.x, my = this.mouse.y;
+    const smallH = this.small.getHeight();
+    this.paint.rect([40, 26, 17], 0, top, this.width, height);
+
+    // Buttons: the things the keyboard does on a computer
+    const side = this.side;
+    const buttons = this.reviewing
+      ? [['Sound', () => this.toggleSound(), false], ['Menu', () => this.goToMenu(), false]]
+      : [['Undo', () => this.undo(side), !this.new.moveLog.length],
+         ['Redo', () => this.redo(side), !this.new.redoStack.length],
+         ['Flip', () => this.toggleFlip(), this.aiDepth !== 0],
+         ['Sound', () => this.toggleSound(), false],
+         ['Menu', () => this.goToMenu(), false]];
+    const bh = this.bar - 4;
+    const gap = fl(pad / 2);
+    const widths = buttons.map(([label]) => this.small.size(label)[0] + pad * 2);
+    // spread evenly when they fit, as they do on a phone
+    const spare = this.width - pad * 2 - widths.reduce((a, b) => a + b, 0) - gap * (buttons.length - 1);
+    const grow = spare > 0 ? Math.min(fl(spare / buttons.length), pad * 2) : 0;
+    let x = pad, y = top + pad;
+    buttons.forEach(([label, action, disabled], i) => {
+      const rect = new Rect(x, y, widths[i] + grow, bh);
+      this.panelButtons[label] = rect;
+      const hover = rect.contains(mx, my) && !disabled;
+      this.paint.rect(hover ? [95, 66, 45] : [72, 48, 32], rect.x, rect.y, rect.w, rect.h, 4);
+      const on = label !== 'Sound' || this.sounds.enabled;
+      const surf = this.small.render(label, disabled || !on ? BAR_DIM : BAR_TEXT);
+      this.paint.blit(surf, rect.x + fl((rect.w - surf.width) / 2), rect.y + fl((rect.h - surf.height) / 2));
+      if (hover && this.click) {
+        this.click = false;
+        action();
+      }
+      x += rect.w + gap;
+    });
+    y += bh + pad;
+
+    // The opening's name, once the game has one
+    const opening = this.openingName();
+    if (opening && y + smallH <= top + height) {
+      const plain = opening.replace(/[(),:]/g, '');   // the pixel font can't draw those
+      const surf = this.small.render(plain, [255, 205, 80]);
+      if (surf.width <= this.width - pad * 2) {
+        this.paint.blit(surf, pad, y);
+        y += smallH + pad;
+      }
+    }
+
+    // The moves: "1. e4 e5" across and down, the latest one lit; in a review
+    // the whole game is listed, mistakes in their colours, and a tap jumps there
+    const played = this.new.moveLog, later = this.new.redoStack.slice().reverse();
+    const all = this.reviewing ? played.concat(later) : played;
+    if (!all.length) return;
+    const current = played.length;   // moves on the board
+    const rowH = smallH + 8;
+    const numberW = this.small.size(`${fl((all.length + 1) / 2)}.`)[0] + fl(pad / 2);
+    const moveW = Math.max(this.small.size('Nxe4+')[0], ...all.map((m) => this.small.size(m.san)[0])) + pad;
+    const pairW = numberW + moveW * 2;
+    const columns = Math.max(1, fl((this.width - pad * 2) / pairW));
+    const pairs = Math.ceil(all.length / 2);
+    const rows = Math.ceil(pairs / columns);
+    const visible = Math.max(1, fl((top + height - y - fl(pad / 2)) / rowH));
+    // keep the latest move (in a review: the move on the board) in view
+    const currentRow = fl(Math.max(0, fl((Math.max(current, 1) - 1) / 2)) / columns);
+    const firstRow = Math.max(0, Math.min(rows - visible, currentRow - visible + 1));
+    for (let pair = firstRow * columns; pair < Math.min(pairs, (firstRow + visible) * columns); pair++) {
+      const px = pad + (pair % columns) * pairW;
+      const py = y + (fl(pair / columns) - firstRow) * rowH;
+      this.paint.blit(this.small.render(`${pair + 1}.`, BAR_DIM), px, py + 4);
+      for (let half = 0; half < 2; half++) {
+        const number = pair * 2 + half + 1;   // 1 = White's first move
+        const move = all[number - 1];
+        if (!move) continue;
+        const rect = new Rect(px + numberW + half * moveW - fl(pad / 3), py, moveW, rowH);
+        this.panelMoves[number] = rect;
+        if (number === current) this.paint.rect([95, 66, 45], rect.x, rect.y, rect.w - fl(pad / 3), rect.h, 4);
+        let colour = number <= current ? BAR_TEXT : BAR_DIM;
+        const review = this.reviewing ? this.reviewResults[number - 1] : null;
+        if (review && ['Inaccuracy', 'Mistake', 'Blunder'].includes(review.label)) colour = ChessModel.COLOURS[review.label];
+        if (number === current && !review) colour = [255, 255, 255];
+        this.paint.blit(this.small.render(move.san.replace(/[()]/g, ''), colour), rect.x + fl(pad / 3), py + 4);
+        if (this.reviewing && this.click && rect.contains(mx, my)) {
+          this.click = false;
+          this.reviewPlaying = false;
+          this.reviewStep(number - current);
+        }
+      }
+    }
+  },
+
+  toggleSound() {
+    this.sounds.enabled = !this.sounds.enabled;
+    this.sounds.play('move');   // so you hear what you switched on
+    this.toast(this.sounds.enabled ? 'Sound: on' : 'Sound: off', 1500);
+  },
+
+  toggleFlip() {
+    if (this.aiDepth !== 0) return;
+    this.flip = !this.flip;
+    this.toast(this.flip ? 'Flip board: on' : 'Flip board: off', 1500);
+  },
+});
+
 // How many moves of the reviewed game are on the board
 Object.defineProperty(App.prototype, 'reviewIndex', { get() { return this.new.moveLog.length; } });
 

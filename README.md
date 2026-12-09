@@ -16,7 +16,7 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 ## Play in your browser
 **https://hivle.github.io/chess/** — no download, and it starts in a second or two.
 
-The web version is the same game drawn on an HTML5 canvas in JavaScript (`web/`): the same menu and AI level dial, clocks, saved games, Game Review, sounds and openings, laid out pixel for pixel like the desktop app. It works with a mouse, a keyboard or a touch screen. Saved games are kept in your browser, and there's no Quit button (just close the tab).
+The web version is the same game drawn on an HTML5 canvas in JavaScript (`web/`): the same menu and AI level dial, clocks, saved games, Game Review, sounds and openings, laid out pixel for pixel like the desktop app. It works with a mouse, a keyboard or a touch screen. On a tall screen, such as a phone held upright, the space under the board holds Undo, Redo, Flip, Sound and Menu buttons and the list of moves; in a Game Review, tapping a move in the list jumps to it. Saved games are kept in your browser, and there's no Quit button (just close the tab).
 
 Underneath it is the same C++ engine, compiled to WebAssembly. The page asks it for the rules directly, and a second copy in a Web Worker does the AI's thinking and Game Review, so the page never freezes.
 
