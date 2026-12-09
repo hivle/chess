@@ -16,6 +16,7 @@ from ui_review import ReviewMixin
 import ui_sound
 from pygame.locals import (
     QUIT, KEYDOWN, MOUSEBUTTONDOWN, MOUSEWHEEL, VIDEORESIZE, RESIZABLE, SRCALPHA,
+    WINDOWFOCUSLOST, WINDOWLEAVE,
     K_LEFT, K_RIGHT, K_UP, K_DOWN, K_HOME, K_END, K_SPACE, K_RETURN, K_KP_ENTER,
     K_ESCAPE, K_DELETE, K_q, K_r, K_d, K_s, K_l, K_f, K_m,
 )
@@ -68,6 +69,11 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.tempresult = []
         self.tempattack = []
         self.promoPending = None  # (start, end) while the promotion picker is open
+        # Drag to move: the piece the mouse button is being held down on, where
+        # the press was, and whether the piece has been lifted off its square yet
+        self.dragFrom = ''
+        self.dragStart = (0, 0)
+        self.dragging = False
         self.mbhold = False       # mouse button held last frame
         self.click = False        # a new left click this frame, not yet used
 
@@ -402,6 +408,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
     # ── Board and selection ───────────────────────────────────────────────
 
     def _clearSelection(self):
+        self._dropDrag()
         self.promoPending = None
         self.isSelected = False
         self.selectedSquare = ''
@@ -454,24 +461,67 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         sq = self._clickedSquare(vs) if self.click else None
         if sq is not None:  # clicks off the board are left for the status bar
             self.click = False
+            self._dropDrag()
             # Try to move selected piece to clicked square
-            if self.isSelected and sq in self.tempresult + self.tempattack:
-                if self.new.isPromotion(self.selectedSquare, sq):
-                    # Pawn reached the last rank: let the player pick the piece
-                    start = self.selectedSquare
-                    self._clearSelection()
-                    self.promoPending = (start, sq)
-                    return
-                if self.new.move(self.selectedSquare, sq):
-                    self._clearSelection()
-                    return
+            if self._tryMove(sq):
+                return
             # Select a new piece or clear
             if self._isCurrentPlayerPiece(sq):
                 self.tempresult, self.tempattack = self.new.legalFiltered(sq)
                 self.isSelected = True
                 self.selectedSquare = sq
+                # Keeping the button down and moving the mouse drags the piece
+                self.dragFrom, self.dragStart = sq, mouse.get_pos()
             else:
                 self._clearSelection()
+        elif self.dragFrom:
+            self._updateDrag(vs)
+
+    def _tryMove(self, sq) -> bool:
+        """Move the selected piece to sq if that is one of its legal moves (a
+        pawn reaching the last rank opens the promotion picker instead). Clicks
+        and drags both play their moves through here. False if nothing happened."""
+        if not (self.isSelected and sq in self.tempresult + self.tempattack):
+            return False
+        if self.new.isPromotion(self.selectedSquare, sq):
+            # Pawn reached the last rank: let the player pick the piece
+            start = self.selectedSquare
+            self._clearSelection()
+            self.promoPending = (start, sq)
+            return True
+        if self.new.move(self.selectedSquare, sq):
+            self._clearSelection()
+            return True
+        return False
+
+    # ── Drag to move ──────────────────────────────────────────────────────
+
+    def _updateDrag(self, vs):
+        """Follow a press that began on one of your pieces. While the button is
+        held, moving the mouse more than a few pixels lifts the piece. Letting
+        go on a square it can move to plays the move; anywhere else the piece
+        goes back to its square and stays selected, as if it had been clicked."""
+        if self.mbhold:
+            if not self.dragging:
+                (x0, y0), (mx, my) = self.dragStart, mouse.get_pos()
+                reach = max(4, self.square // 8)
+                self.dragging = abs(mx - x0) > reach or abs(my - y0) > reach
+            return
+        target = self._clickedSquare(vs) if self.dragging else None
+        self._dropDrag()
+        if target is not None:
+            self._tryMove(target)
+
+    def _dropDrag(self):
+        """Stop dragging without playing a move: the piece is back on its square."""
+        self.dragFrom, self.dragging = '', False
+
+    def drawDragged(self):
+        """The piece being dragged, centred on the mouse, on top of everything."""
+        piece = self.new.name(self.dragFrom) if self.dragging else None
+        if piece in self.pieceImages:
+            mx, my = mouse.get_pos()
+            self.screen.blit(self.pieceImages[piece], (mx - self.pieceSize // 2, my - self.pieceSize // 2))
 
 
     def markCheck(self, side: bool = True):
@@ -502,9 +552,11 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             for target in self.tempattack:
                 self.screen.blit(self.captureTint, self._squarePixel(target, vs))
         self.markCheck(side)  # under the pieces, so the king sits on the glow
+        # a piece being dragged is drawn at the mouse instead (drawDragged): its square shows empty
+        lifted = tuple(self.new.listPos(self.dragFrom)) if self.dragging else None
         for i, row in enumerate(self.new.board):
             for j, piece in enumerate(row):
-                if piece in self.pieceImages:
+                if piece in self.pieceImages and (i, j) != lifted:
                     r, c = (i, j) if vs else (7 - i, 7 - j)
                     x, y = self.cell(c, r)
                     self.screen.blit(self.pieceImages[piece], (x + self.cent, y + self.cent))
@@ -678,7 +730,11 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             elif e.type == VIDEORESIZE:
                 self.resize(e.w, e.h)
             elif e.type == MOUSEBUTTONDOWN and e.button == 3:
-                self._clearSelection()
+                self._clearSelection()  # also puts back a piece that was being dragged
+            elif e.type in (WINDOWFOCUSLOST, WINDOWLEAVE):
+                self._dropDrag()  # the mouse or the window went away mid-drag
+            elif self.dragging and e.type == KEYDOWN and e.key == K_ESCAPE:
+                self._dropDrag()  # Escape puts a dragged piece back (it does not leave the game)
             elif self.browsing and e.type == MOUSEWHEEL:
                 self.saveScroll = max(0, self.saveScroll - e.y)
             elif self.browsing and e.type == KEYDOWN:
@@ -745,6 +801,8 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.mbhold = pressed
         self.handleEvents()
         side = self.side
+        if self.dragFrom and (self.browsing or self.m or self.reviewing or self.gameEnded or self._isAITurn(side)):
+            self._dropDrag()  # pieces can only be dragged while it is your move
         if self.browsing:
             self.drawSaves()
             # just above the buttons, clear of the list
@@ -774,6 +832,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             if self.gameEnded:
                 self.drawGameOver()
             self.statusBar()
+            self.drawDragged()
             self.drawToast()
         self.updateCaption()
         display.flip()

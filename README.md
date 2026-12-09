@@ -111,6 +111,7 @@ The analysis runs in the background and takes a second or two, so you can start 
 
 ## Controls
 - **Left click** — select piece / move
+- **Drag** — hold a piece, carry it to a square and let go to move it (mouse or finger). Let go anywhere else and it goes back, still selected; **Esc** or a right click also puts it back
 - **Promotion** — when a pawn reaches the last rank, pick a queen, knight, rook or bishop from the strip that drops down (click elsewhere to cancel)
 - **Right click** — deselect
 - **← / →** — undo / redo (in AI mode, your move and the AI's reply together; clocks rewind too)

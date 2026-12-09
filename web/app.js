@@ -85,6 +85,11 @@ class App {
     this.tempresult = [];
     this.tempattack = [];
     this.promoPending = null;   // [start, end] while the promotion picker is open
+    // Drag to move: the piece the pointer is being held down on, where the
+    // press was, and whether the piece has been lifted off its square yet
+    this.dragFrom = '';
+    this.dragStart = [0, 0];
+    this.dragging = false;
     this.mouse = { x: -1, y: -1, down: false };
     this.mbhold = false;        // mouse button held last frame
     this.click = false;         // a new click this frame, not yet used
@@ -423,6 +428,7 @@ class App {
   // ── Board and selection ───────────────────────────────────────────────
 
   clearSelection() {
+    this.dropDrag();
     this.promoPending = null;
     this.isSelected = false;
     this.selectedSquare = '';
@@ -480,30 +486,77 @@ class App {
     if (this.isSelected && !this.isCurrentPlayerPiece(this.selectedSquare)) this.clearSelection();
 
     const sq = this.click ? this.clickedSquare(vs) : null;
-    if (sq === null) return;   // clicks off the board are left for the status bar
-    this.click = false;
-    // Try to move the selected piece to the clicked square
-    if (this.isSelected && (this.tempresult.includes(sq) || this.tempattack.includes(sq))) {
-      if (this.new.isPromotion(this.selectedSquare, sq)) {
-        // Pawn reached the last rank: let the player pick the piece
-        const start = this.selectedSquare;
-        this.clearSelection();
-        this.promoPending = [start, sq];
-        return;
-      }
-      if (this.new.move(this.selectedSquare, sq)) {
-        this.clearSelection();
-        return;
-      }
+    if (sq === null) {   // clicks off the board are left for the status bar
+      if (this.dragFrom) this.updateDrag(vs);
+      return;
     }
+    this.click = false;
+    this.dropDrag();
+    // Try to move the selected piece to the clicked square
+    if (this.tryMove(sq)) return;
     // Select a new piece or clear
     if (this.isCurrentPlayerPiece(sq)) {
       [this.tempresult, this.tempattack] = this.new.legalFiltered(sq);
       this.isSelected = true;
       this.selectedSquare = sq;
+      // Keeping the button (or finger) down and moving it drags the piece
+      this.dragFrom = sq;
+      this.dragStart = [this.mouse.x, this.mouse.y];
     } else {
       this.clearSelection();
     }
+  }
+
+  // Move the selected piece to sq if that is one of its legal moves (a pawn
+  // reaching the last rank opens the promotion picker instead). Clicks and
+  // drags both play their moves through here. False if nothing happened.
+  tryMove(sq) {
+    if (!(this.isSelected && (this.tempresult.includes(sq) || this.tempattack.includes(sq)))) return false;
+    if (this.new.isPromotion(this.selectedSquare, sq)) {
+      // Pawn reached the last rank: let the player pick the piece
+      const start = this.selectedSquare;
+      this.clearSelection();
+      this.promoPending = [start, sq];
+      return true;
+    }
+    if (this.new.move(this.selectedSquare, sq)) {
+      this.clearSelection();
+      return true;
+    }
+    return false;
+  }
+
+  // ── Drag to move ──────────────────────────────────────────────────────
+
+  // Follow a press that began on one of your pieces. While the button (or
+  // finger) is held, moving more than a few pixels lifts the piece. Letting go
+  // on a square it can move to plays the move; anywhere else the piece goes
+  // back to its square and stays selected, as if it had been clicked.
+  updateDrag(vs) {
+    if (this.mbhold) {
+      if (!this.dragging) {
+        const reach = Math.max(4, fl(this.square / 8));
+        this.dragging = Math.abs(this.mouse.x - this.dragStart[0]) > reach
+          || Math.abs(this.mouse.y - this.dragStart[1]) > reach;
+      }
+      return;
+    }
+    const target = this.dragging ? this.clickedSquare(vs) : null;
+    this.dropDrag();
+    if (target !== null) this.tryMove(target);
+  }
+
+  // Stop dragging without playing a move: the piece is back on its square
+  dropDrag() {
+    this.dragFrom = '';
+    this.dragging = false;
+  }
+
+  // The piece being dragged, centred on the pointer, on top of everything
+  drawDragged() {
+    if (!this.dragging) return;
+    const image = this.pieceImages[this.new.name(this.dragFrom)];
+    if (image) this.paint.blit(image, this.mouse.x - fl(this.pieceSize / 2), this.mouse.y - fl(this.pieceSize / 2));
   }
 
   tint(colour, square, vs) {
@@ -541,9 +594,11 @@ class App {
       }
     }
     const cells = this.new.cells;
+    // a piece being dragged is drawn at the pointer instead (drawDragged): its square shows empty
+    const lifted = this.dragging ? (56 - this.dragFrom.charCodeAt(1)) * 8 + this.dragFrom.charCodeAt(0) - 97 : -1;
     for (let i = 0; i < 64; i++) {
       const piece = cells[i];
-      if (piece === ' ') continue;
+      if (piece === ' ' || i === lifted) continue;
       const [r, c] = vs ? [i >> 3, i % 8] : [7 - (i >> 3), 7 - (i % 8)];
       const [x, y] = this.cell(c, r);
       this.paint.blit(this.pieceImages[piece], x + this.cent, y + this.cent);
@@ -732,7 +787,11 @@ class App {
     const side = this.side;
     for (const e of this.events.splice(0)) {
       if (e.type === 'rightclick') {
-        this.clearSelection();
+        this.clearSelection();   // also puts back a piece that was being dragged
+      } else if (e.type === 'dragcancel') {
+        this.dropDrag();   // the pointer or the page went away mid-drag
+      } else if (this.dragging && e.type === 'key' && e.key === 'Escape') {
+        this.dropDrag();   // Escape puts a dragged piece back (it does not leave the game)
       } else if (this.browsing && e.type === 'wheel') {
         this.saveScroll = Math.max(0, this.saveScroll - e.y);
       } else if (this.browsing && e.type === 'key') {
@@ -791,6 +850,9 @@ class App {
     this.handleEvents();
     this.fitBrowser();
     const side = this.side;
+    if (this.dragFrom && (this.browsing || this.m || this.reviewing || this.gameEnded || this.isAITurn(side))) {
+      this.dropDrag();   // pieces can only be dragged while it is your move
+    }
     if (this.browsing) {
       this.drawSaves();
       // just above the buttons, clear of the list
@@ -819,6 +881,7 @@ class App {
       if (this.gameEnded) this.drawGameOver();
       this.statusBar();
       this.drawPanel();
+      this.drawDragged();
       this.drawToast();
     }
     this.updateCaption();
@@ -835,19 +898,35 @@ class App {
     };
     canvas.addEventListener('pointerdown', (event) => {
       this.sounds.unlock();
+      event.preventDefault();
+      if (!event.isPrimary) return;   // a second finger must not grab what the first is dragging
       at(event);
       if (event.button === 2) this.events.push({ type: 'rightclick' });
-      else if (event.button === 0) { this.mouse.down = true; this.pressSeen = false; }
-      event.preventDefault();
+      else if (event.button === 0) {
+        this.mouse.down = true;
+        this.pressSeen = false;
+        // keep hearing about this press until it ends, even if a drag leaves the game's part of the page
+        try { canvas.setPointerCapture(event.pointerId); } catch (error) { /* an old browser: no matter */ }
+      }
     });
-    window.addEventListener('pointermove', at);
+    window.addEventListener('pointermove', (event) => {
+      if (!event.isPrimary) return;
+      at(event);
+      // the right button pressed while the left one is held (mid-drag) arrives as a "move"
+      if (event.button === 2 && (event.buttons & 2)) this.events.push({ type: 'rightclick' });
+    });
     const release = (event) => {
+      if (!event.isPrimary) return;
       at(event);
       // A tap can go down and up between two frames: keep it until a frame has seen it
       if (this.pressSeen) this.mouse.down = false; else this.releaseWaiting = true;
     };
+    // Dragging ends without a move when the browser takes the pointer away
+    // (pointercancel) or the page stops being the one in use (blur)
+    const cancelDrag = () => this.events.push({ type: 'dragcancel' });
     window.addEventListener('pointerup', release);
-    window.addEventListener('pointercancel', release);
+    window.addEventListener('pointercancel', (event) => { if (event.isPrimary) cancelDrag(); release(event); });
+    window.addEventListener('blur', cancelDrag);
     canvas.addEventListener('contextmenu', (event) => event.preventDefault());
     canvas.addEventListener('wheel', (event) => {
       this.events.push({ type: 'wheel', y: event.deltaY < 0 ? 1 : -1 });

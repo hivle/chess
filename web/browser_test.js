@@ -97,6 +97,15 @@ async function main() {
     return [x + a.square / 2, y + a.square / 2];
   }, name);
   const move = async (from, to) => { await clickAt(await square(from)); await clickAt(await square(to)); };
+  // Dragging: press on a square and keep holding, carry the piece somewhere, let go
+  const hold = async (from) => { await page.mouse.move(...(await square(from))); await page.mouse.down(); await wait(60); };
+  const carry = async (point) => { await page.mouse.move(point[0], point[1], { steps: 4 }); await wait(60); };
+  const letGo = async () => { await page.mouse.up(); await wait(90); };
+  const drag = async (from, to) => { await hold(from); await carry(await square(to)); await letGo(); };
+  const pixel = (point) => app(([x, y]) => {
+    const c = document.getElementById('canvas');
+    return Array.from(c.getContext('2d').getImageData(Math.floor(x), Math.floor(y), 1, 1).data).join(',');
+  }, point);
   const moves = () => app(() => window.chessApp.new.moveText());
   const sounds = () => app(() => window.chessApp.sounds.played.join(' '));
   const key = async (name) => { await page.keyboard.press(name); await wait(90); };
@@ -106,7 +115,8 @@ async function main() {
     return { menu: a.m, browsing: a.browsing, reviewing: a.reviewing, ended: a.gameEnded, over: a.gameOverText,
              aiLevel: a.aiLevel, aiDepth: a.aiDepth, side: a.side, flip: a.flip, sound: a.sounds.enabled,
              clock: a.clockSetting, time: [a.timeLeft.true, a.timeLeft.false], toast: a.toastText,
-             selected: a.selectedSquare, targets: a.tempresult.length + a.tempattack.length, title: document.title };
+             selected: a.selectedSquare, targets: a.tempresult.length + a.tempattack.length, title: document.title,
+             dragging: a.dragging, dragFrom: a.dragFrom, promo: a.promoPending };
   });
 
   check('a computer-shaped window is all board, as on the desktop', (await app(() => window.chessApp.panelArea())) === null);
@@ -219,6 +229,117 @@ async function main() {
   s = await state();
   check('D agrees a draw between two players', s.ended && s.over[0] === 'Draw' && s.over[1] === 'by agreement');
 
+  // --- Drag to move: hold a piece, carry it, let go ---
+  await key('q');
+  await press('menuButtons', '2 Player');
+  const e2 = await square('e2'), e4 = await square('e4');
+  const pawnPixel = await pixel(e2);
+  await hold('e2');
+  s = await state();
+  check('pressing on a piece selects it and shows its moves', s.selected === 'e2' && s.targets === 2 && !s.dragging);
+  await carry(e4);
+  s = await state();
+  check('moving the mouse with the button held lifts the piece', s.dragging && s.dragFrom === 'e2' && s.targets === 2
+    && (await moves()) === '');
+  check('it is drawn under the mouse, and its own square shows empty',
+    (await pixel(e4)) === pawnPixel && (await pixel(e2)) !== pawnPixel);
+  await shot('web_drag');
+  await letGo();
+  s = await state();
+  check('letting go on a legal square plays the move', (await moves()) === '1. e4' && !s.dragging && s.dragFrom === ''
+    && s.selected === '' && (await sounds()).endsWith('move'), await sounds());
+  await drag('e7', 'e4');
+  s = await state();
+  check('dragged to an illegal square, the piece goes back and stays selected', (await moves()) === '1. e4'
+    && !s.dragging && s.dragFrom === '' && s.selected === 'e7' && s.targets === 2);
+  await clickAt(await square('e5'));
+  check('and a click can then finish the move', (await moves()) === '1. e4 e5');
+  await hold('g1');
+  await carry(await button('barButtons', 'Resign'));
+  await letGo();
+  s = await state();
+  check('let go off the board, it goes back (and presses no button)', (await moves()) === '1. e4 e5' && s.selected === 'g1'
+    && !s.dragging && !s.ended && (await app(() => window.chessApp.confirmResignUntil)) === 0);
+  await hold('g1');
+  const g1 = await square('g1');
+  await carry([g1[0] + 2, g1[1] - 2]);
+  check('a small wobble while pressing is a click, not a drag', !(await state()).dragging);
+  await letGo();
+  await clickAt(await square('f3'));
+  check('click, then click, still plays a move', (await moves()) === '1. e4 e5 2. Nf3');
+  // ways out of a drag: Escape, the right button, the browser taking the pointer away, another window
+  await hold('b8'); await carry(await square('c6'));
+  await key('Escape');
+  s = await state();
+  check('Escape puts a dragged piece back without leaving the game', !s.dragging && !s.menu && s.selected === 'b8');
+  await letGo();
+  await hold('b8'); await carry(await square('c6'));
+  await page.mouse.down({ button: 'right' }); await page.mouse.up({ button: 'right' }); await wait(90);
+  s = await state();
+  check('so does a right click, which also deselects', !s.dragging && s.dragFrom === '' && s.selected === '');
+  await letGo();
+  await hold('b8'); await carry(await square('c6'));
+  await app(() => window.dispatchEvent(new Event('blur')));
+  await wait(90);
+  check('and the page losing the focus', !(await state()).dragging);
+  await letGo();
+  await hold('b8'); await carry(await square('c6'));
+  await app(([x, y]) => window.dispatchEvent(new PointerEvent('pointercancel',
+    { isPrimary: true, pointerId: 1, clientX: x, clientY: y, bubbles: true })), await square('c6'));
+  await wait(90);
+  s = await state();
+  check('and the browser cancelling the pointer', !s.dragging && s.dragFrom === '');
+  await letGo();
+  check('none of which played a move', (await moves()) === '1. e4 e5 2. Nf3', await moves());
+  await key('ArrowLeft');
+  await hold('g1'); await carry(await square('f3'));
+  await key('ArrowLeft');
+  s = await state();
+  check('undo in the middle of a drag leaves nothing stuck', !s.dragging && s.dragFrom === '' && (await moves()) === '1. e4');
+  await letGo();
+  check('and letting go afterwards plays nothing', (await moves()) === '1. e4');
+  // captures and promotion by dragging, for both colours
+  await key('q');
+  await press('menuButtons', '2 Player');
+  for (const [from, to] of [['a2', 'a4'], ['b7', 'b5'], ['a4', 'b5'], ['a7', 'a6'], ['b5', 'a6'],
+                            ['c8', 'b7'], ['a6', 'b7'], ['b8', 'c6']]) await drag(from, to);
+  check('a whole game can be played by dragging', (await moves()) === '1. a4 b5 2. axb5 a6 3. bxa6 Bb7 4. axb7 Nc6', await moves());
+  await drag('b7', 'a8');
+  s = await state();
+  check('a pawn dragged to the last rank opens the picker', s.promo !== null && s.promo[0] === 'b7' && s.promo[1] === 'a8'
+    && !s.dragging && !(await moves()).includes('='));
+  await drag('e1', 'e2');
+  s = await state();
+  check('nothing can be dragged while the picker is open (pressing elsewhere closes it)', s.promo === null && !s.dragging
+    && !(await moves()).includes('Ke2'));
+  await drag('b7', 'a8');
+  await clickAt(await square('a8'));
+  check('promotion to a queen after a drag', (await moves()).endsWith('5. bxa8=Q'), await moves());
+  // against the computer: no dragging while it is thinking
+  await key('q');
+  await press('menuButtons', 'Play AI');
+  await app(() => { const e = window.chessApp.engine; e.realSearch = e.search; e.search = () => new Promise(() => {}); });
+  await drag('e2', 'e4');
+  check('a drag plays your move against the computer', (await moves()) === '1. e4');
+  await drag('e7', 'e5');
+  s = await state();
+  const afterTheirs = await moves();
+  await drag('d2', 'd4');
+  const afterMine = await moves();
+  s = await state();
+  check("nothing can be dragged on the computer's turn", afterTheirs === '1. e4' && afterMine === '1. e4'
+    && s.dragFrom === '' && !s.dragging && s.selected === '');
+  await app(() => { const e = window.chessApp.engine; e.search = e.realSearch; delete e.realSearch; window.chessApp.cancelAI(); });
+  await page.waitForFunction(() => window.chessApp.new.moveLog.length === 2, null, { timeout: 20000 });
+  await drag('d2', 'd4');
+  check('and once it has answered, you can drag again', /^1\. e4 \S+ 2\. d4$/.test(await moves()), await moves());
+  await page.waitForFunction(() => window.chessApp.new.moveLog.length === 4, null, { timeout: 20000 });
+  await press('barButtons', 'Resign'); await press('barButtons', 'Resign');
+  await drag('g1', 'f3');
+  s = await state();
+  check('nothing can be dragged once the game is over', s.ended && s.dragFrom === ''
+    && (await app(() => window.chessApp.new.moveLog.length)) === 4);
+
   // --- Game Review ---
   await key('q');
   await press('menuButtons', '2 Player');
@@ -236,6 +357,10 @@ async function main() {
   check('stepping through the game', (await app(() => window.chessApp.reviewIndex)) === 6
     && (await app(() => window.chessApp.currentReview().bestSan)) !== '');
   await shot('web_review_move');
+  await drag('d2', 'd4');
+  s = await state();
+  check('nothing can be dragged in a review', s.reviewing && s.dragFrom === '' && !s.dragging
+    && (await app(() => window.chessApp.reviewIndex)) === 6);
   await key('Home'); await key(' ');
   await wait(1300);
   check('Space plays the game back', (await app(() => window.chessApp.reviewIndex)) >= 1);
@@ -350,7 +475,22 @@ async function main() {
     const r = window.chessApp[g][n];
     return [r.x + r.w / 2, r.y + r.h / 2];
   }, [group, name])));
-  await tap(await toPage(await cell('e7'))); await tap(await toPage(await cell('e5')));
+  // dragging with a finger: touch down on the pawn, slide, lift
+  const finger = await phone.newCDPSession(touch);
+  const touchAt = async (type, point) => {
+    await finger.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point[0], y: point[1] }] : [] });
+    await touch.waitForTimeout(80);
+  };
+  const from = await toPage(await cell('e7')), to = await toPage(await cell('e5'));
+  await touchAt('touchStart', from);
+  await touchAt('touchMove', [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]);
+  await touchAt('touchMove', to);
+  const lifted = await css(() => ({ dragging: window.chessApp.dragging, from: window.chessApp.dragFrom,
+                                    scrolled: window.scrollX + window.scrollY }));
+  check('a finger drags a piece too, and the page does not scroll', lifted.dragging && lifted.from === 'e7' && lifted.scrolled === 0,
+    JSON.stringify(lifted));
+  await touchAt('touchEnd');
+  check('lifting the finger plays the move', (await css(() => window.chessApp.new.moveText())) === '1. e4 e5');
   let panel = await css(() => ({ buttons: Object.keys(window.chessApp.panelButtons).join(' '),
                                  moves: Object.keys(window.chessApp.panelMoves).length }));
   check('a phone gets buttons and a move list under the board', panel.buttons === 'Undo Redo Flip Sound Menu' && panel.moves === 2,

@@ -582,3 +582,210 @@ def test_window_title_names_the_opening(g):
     assert g.caption.startswith("Chess  |  Sicilian Defence  |  ")
     g.undo(g.side); frames(g); g.undo(g.side); frames(g)
     assert g.caption == "Chess  |  King's Pawn Opening  |  1. e4"
+
+
+# ── Drag to move ──────────────────────────────────────────────────────────
+
+def _centre(g, sq):
+    x, y = g._squarePixel(sq, g._viewSide(g.side))
+    return x + g.square // 2, y + g.square // 2
+
+
+def press_on(g, sq):
+    """Press the mouse button on a square and keep it held."""
+    g.mouse['pos'] = _centre(g, sq)
+    g.mouse['down'] = True
+    frames(g)
+
+
+def move_to(g, pos):
+    g.mouse['pos'] = pos
+    frames(g, 2)
+
+
+def release(g):
+    g.mouse['down'] = False
+    frames(g, 2)
+
+
+def drag(g, start, end):
+    """Press on one square, move the mouse to another, let go."""
+    press_on(g, start)
+    move_to(g, _centre(g, end))
+    release(g)
+
+
+def test_drag_a_pawn_two_squares(g):
+    press_on(g, 'e2')
+    assert g.selectedSquare == 'e2' and not g.dragging      # pressed, not yet moved
+    assert sorted(g.tempresult) == ['e3', 'e4']             # the same hints as a click
+    move_to(g, _centre(g, 'e4'))
+    assert g.dragging and g.new.moveText() == ''            # lifted, nothing played yet
+    release(g)
+    assert g.new.moveText() == '1. e4'
+    assert not g.dragging and g.dragFrom == '' and not g.isSelected
+
+
+def test_dragged_piece_is_drawn_at_the_mouse(g):
+    press_on(g, 'e2')
+    x, y = _centre(g, 'e2')
+    piece_pixel = g.screen.get_at((x, y))[:3]
+    cx, cy = _centre(g, 'e5')
+    empty_e5 = g.screen.get_at((cx, cy))[:3]
+    move_to(g, (cx, cy))
+    assert g.screen.get_at((cx, cy))[:3] == piece_pixel     # the pawn is under the mouse
+    assert g.screen.get_at((x, y))[:3] != piece_pixel       # and its own square shows empty
+    release(g)                                              # e5 is not a legal move: back it goes
+    assert g.screen.get_at((x, y))[:3] == piece_pixel
+    assert g.screen.get_at((cx, cy))[:3] == empty_e5
+
+
+def test_drag_to_an_illegal_square_puts_the_piece_back(g):
+    drag(g, 'e2', 'e5')
+    assert g.new.moveText() == '' and g.new.name('e2') == 'P'
+    assert not g.dragging and g.dragFrom == ''
+    assert g.selectedSquare == 'e2'          # still selected...
+    click_square(g, 'e4')                    # ...so a click can finish the move
+    assert g.new.moveText() == '1. e4'
+
+
+def test_drag_off_the_board_puts_the_piece_back(g):
+    press_on(g, 'e2')
+    move_to(g, (g.width - 5, g.height - 5))  # over the status bar
+    release(g)
+    assert g.new.moveText() == '' and g.selectedSquare == 'e2' and not g.dragging
+    assert not g.gameEnded and g.toastText is None   # no button was pressed by letting go there
+
+
+def test_a_small_wobble_is_a_click_not_a_drag(g):
+    press_on(g, 'e2')
+    x, y = _centre(g, 'e2')
+    move_to(g, (x + 2, y - 2))
+    assert not g.dragging
+    release(g)
+    assert g.selectedSquare == 'e2' and g.new.moveText() == ''
+    click_square(g, 'e2')                    # clicking the selected piece again keeps it selected
+    assert g.selectedSquare == 'e2'
+    click_square(g, 'e4')
+    assert g.new.moveText() == '1. e4'
+
+
+def test_drag_back_onto_its_own_square_is_just_a_click(g):
+    press_on(g, 'g1')
+    move_to(g, _centre(g, 'g3'))
+    assert g.dragging
+    move_to(g, _centre(g, 'g1'))
+    release(g)
+    assert g.new.moveText() == '' and g.selectedSquare == 'g1'
+
+
+def test_drag_a_capture_and_drag_on_a_flipped_board(g):
+    g.flip = True
+    drag(g, 'e2', 'e4')
+    drag(g, 'd7', 'd5')                      # Black's turn: the board is the other way up
+    drag(g, 'e4', 'd5')
+    assert g.new.moveText() == '1. e4 d5 2. exd5'
+
+
+def test_drag_promotion_opens_the_picker(g):
+    b = g.new
+    b.board = [['0'] * 8 for _ in range(8)]
+    for sq, p in {'b7': 'P', 'e1': 'K', 'h8': 'k'}.items():
+        b.setValue(sq, p)
+    for k in ('whiteCastle', 'whiteCastleLong', 'blackCastle', 'blackCastleLong'):
+        b.state[k] = False
+    drag(g, 'b7', 'b8')
+    assert g.promoPending == ('b7', 'b8') and b.name('b7') == 'P'
+    drag(g, 'e1', 'e2')                      # no dragging while the picker is open: this cancels it
+    assert g.promoPending is None and b.name('e1') == 'K' and not g.dragging
+    drag(g, 'b7', 'b8')
+    click_square(g, 'b7')                    # second cell of the picker: the knight
+    assert b.name('b8') == 'N'
+
+
+def test_no_drag_on_the_computers_turn(g, monkeypatch):
+    import threading
+    thinking = threading.Event()
+    monkeypatch.setattr(play, 'best_move', lambda *a, **k: thinking.wait(5) and None)
+    g.ai_depth = 2
+    g.side = False                           # you are Black; White (the AI) is to move
+    drag(g, 'e2', 'e4')
+    assert g.new.moveText() == '' and g.dragFrom == '' and not g.isSelected
+    drag(g, 'e7', 'e5')                      # nor your own pieces before it is your move
+    assert g.new.moveText() == '' and g.dragFrom == '' and not g.isSelected
+    thinking.set()
+
+
+def test_no_drag_of_the_opponents_pieces_or_after_the_game(g):
+    drag(g, 'e7', 'e5')                      # White to move
+    assert g.new.moveText() == '' and g.dragFrom == ''
+    g.resign(); g.resign()
+    drag(g, 'e2', 'e4')
+    assert g.new.moveText() == '' and g.dragFrom == '' and not g.dragging
+
+
+def test_no_drag_in_review(g):
+    g.new.move('e2', 'e4')
+    g.reviewCurrent()
+    drag(g, 'd2', 'd4')
+    assert g.reviewIndex == 0 and g.new.name('d2') == 'P' and g.dragFrom == ''
+
+
+def _key(key):
+    play.event.post(play.event.Event(play.KEYDOWN, key=key))
+
+
+def test_right_click_cancels_a_drag(g):
+    press_on(g, 'e2')
+    move_to(g, _centre(g, 'e4'))
+    play.event.post(play.event.Event(play.MOUSEBUTTONDOWN, button=3, pos=g.mouse['pos']))
+    frames(g)
+    assert not g.dragging and g.dragFrom == '' and not g.isSelected
+    release(g)                               # letting go afterwards plays nothing
+    assert g.new.moveText() == ''
+    drag(g, 'e2', 'e4')                      # and the next drag works as usual
+    assert g.new.moveText() == '1. e4'
+
+
+def test_escape_cancels_a_drag_without_leaving_the_game(g):
+    press_on(g, 'e2')
+    move_to(g, _centre(g, 'e4'))
+    _key(play.K_ESCAPE)
+    frames(g)
+    assert not g.dragging and not g.m and g.selectedSquare == 'e2'
+    release(g)
+    assert g.new.moveText() == ''
+    _key(play.K_ESCAPE)                      # with nothing being dragged, Escape is the menu as before
+    frames(g)
+    assert g.m
+
+
+@pytest.mark.parametrize('gone', ['WINDOWFOCUSLOST', 'WINDOWLEAVE'])
+def test_losing_the_window_cancels_a_drag(g, gone):
+    press_on(g, 'e2')
+    move_to(g, _centre(g, 'e4'))
+    play.event.post(play.event.Event(getattr(play.pygame, gone)))
+    frames(g)
+    assert not g.dragging and g.dragFrom == ''
+    release(g)
+    assert g.new.moveText() == '' and g.selectedSquare == 'e2'
+
+
+def test_undo_or_the_menu_mid_drag_leaves_nothing_stuck(g):
+    drag(g, 'e2', 'e4')
+    press_on(g, 'e7')
+    move_to(g, _centre(g, 'e5'))
+    _key(play.K_LEFT)                        # undo while holding a piece
+    frames(g)
+    assert g.new.moveText() == '' and not g.dragging and g.dragFrom == ''
+    release(g)
+    assert g.new.moveText() == ''
+    press_on(g, 'e2')
+    move_to(g, _centre(g, 'e4'))
+    _key(play.K_q)                           # to the menu while holding a piece
+    frames(g)
+    assert g.m and g.dragFrom == '' and not g.dragging
+    g.mouse['down'] = False
+    g.m = False                              # back in the same game: the old drag must not drop now
+    frames(g, 2)
+    assert g.new.moveText() == ''
