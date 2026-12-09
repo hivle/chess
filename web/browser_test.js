@@ -241,6 +241,62 @@ async function main() {
   await press('reviewButtons', 'Exit');
   check('Exit returns to the title screen', (await state()).menu);
 
+  // --- Carrying on in a new tab (the site's "open in a new tab" button) ---
+  await press('menuButtons', 'Clock: off');
+  await press('menuButtons', '2 Player');
+  for (const [from, to] of [['e2', 'e4'], ['e7', 'e5'], ['g1', 'f3']]) await move(from, to);
+  await key('ArrowLeft');
+  await wait(1200);   // let the clock run on, and the state be written
+  const before = await state();
+  const openTab = async (stamp) => {
+    await app((value) => {
+      if (value === null) localStorage.removeItem('resume:/'); else localStorage.setItem('resume:/', String(value));
+    }, stamp);
+    const tab = await context.newPage();
+    tab.on('pageerror', (error) => errors.push('new tab: ' + String(error.stack || error)));
+    await tab.goto(url);
+    await tab.waitForFunction(() => window.chessApp, null, { timeout: 20000 });
+    await tab.waitForTimeout(200);
+    return tab;
+  };
+  let tab = await openTab(Date.now());
+  let carried = await tab.evaluate(() => {
+    const a = window.chessApp;
+    return { menu: a.m, moves: a.new.moveText(), redo: a.new.redoStack.length, clock: a.clockSetting,
+             time: [a.timeLeft.true, a.timeLeft.false], ai: a.aiDepth, stamp: localStorage.getItem('resume:/') };
+  });
+  check('a new tab opened by the site carries on with the same game', !carried.menu && carried.moves === '1. e4 e5'
+    && carried.redo === 1 && carried.ai === 0 && carried.clock === 1 && carried.stamp === null
+    && Math.abs(carried.time[0] - before.time[0]) < 3 && carried.time[1] < 300, JSON.stringify(carried));
+  await tab.keyboard.press('ArrowRight'); await tab.waitForTimeout(100);
+  check('with its undone move still there to redo', (await tab.evaluate(() => window.chessApp.new.moveText())) === '1. e4 e5 2. Nf3');
+  await tab.close();
+  tab = await openTab(null);
+  check('a tab opened any other way starts at the title screen', await tab.evaluate(() => window.chessApp.m));
+  await tab.close();
+  tab = await openTab(Date.now() - 5 * 60000);
+  check('an old request to carry on is ignored', await tab.evaluate(() => window.chessApp.m));
+  await tab.close();
+  await app(() => localStorage.setItem('chess-live', '{"v":1,"screen":"game","game":{"pgn":"1. e4 Ke2"}}'));
+  tab = await openTab(Date.now());
+  check('a state that cannot be used gives a normal start', await tab.evaluate(() => window.chessApp.m && window.chessApp.new.moveLog.length === 0));
+  await tab.close();
+  // a finished game under review carries over too
+  await key('q');
+  await press('menuButtons', '2 Player');
+  for (const [from, to] of [['f2', 'f3'], ['e7', 'e5'], ['g2', 'g4'], ['d8', 'h4']]) await move(from, to);
+  await press('gameOverButtons', 'Review');
+  await key('ArrowRight'); await key('ArrowRight');
+  await wait(300);
+  tab = await openTab(Date.now());
+  carried = await tab.evaluate(() => ({ reviewing: window.chessApp.reviewing, at: window.chessApp.reviewIndex,
+                                        total: window.chessApp.reviewMoves.length, result: window.chessApp.reviewResultText }));
+  check('a Game Review carries over at the same move', carried.reviewing && carried.at === 2 && carried.total === 4
+    && carried.result === '0-1', JSON.stringify(carried));
+  await tab.close();
+  await key('q');
+  await press('menuButtons', 'Clock: 5 min'); await press('menuButtons', 'Clock: 10 min');
+
   // --- Sound switch ---
   await press('menuButtons', 'Sound: on');
   check('sound can be switched off', (await state()).sound === false);

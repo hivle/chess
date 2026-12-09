@@ -807,6 +807,7 @@ class App {
       this.drawToast();
     }
     this.updateCaption();
+    this.autosave();   // for carrying on in a new tab
   }
 
   // Wire up the mouse, touch and keyboard, and start drawing

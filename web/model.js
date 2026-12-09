@@ -119,6 +119,7 @@ const ChessModel = (function () {
     forward() {
       if (!this.redoStack.length) return false;
       const move = this.redoStack.pop();
+      if (!move.san) move.san = this.notation(move.start, move.end, move.promotion);   // a redo list read back from storage
       if (!api.move(this.g, index(move.start), index(move.end), move.promotion)) {
         this.redoStack.push(move);
         return false;
@@ -308,8 +309,8 @@ const ChessModel = (function () {
       return found.sort((a, b) => b.saved - a.saved || (a.path < b.path ? 1 : -1));
     },
 
-    // Write the game under `path` (a new name if null) and return the path
-    save(game, path, result, white, black, mode, playerWhite, timeControl, clocks, level) {
+    // The game as the PGN text of a save, with the headers described above
+    pgn(game, result, white, black, mode, playerWhite, timeControl, clocks, level) {
       const extra = { Mode: MODES[mode] || '2 Player', Player: playerWhite ? 'White' : 'Black',
                       TimeControl: timeControl ? String(timeControl) : '-' };
       if (mode && level) extra.AILevel = String(level);
@@ -317,6 +318,14 @@ const ChessModel = (function () {
         extra.WhiteClock = clocks[0].toFixed(1);
         extra.BlackClock = clocks[1].toFixed(1);
       }
+      return game.toPGN(result, white, black, extra);
+    },
+
+    exists(path) { return localStorage.getItem(STORAGE_PREFIX + path) !== null; },
+
+    // Write the game under `path` (a new name if null) and return the path.
+    // details: [result, white, black, mode, playerWhite, timeControl, clocks, level]
+    save(game, path, details) {
       if (!path) {
         const now = new Date();
         const base = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_`
@@ -324,7 +333,7 @@ const ChessModel = (function () {
         path = base + '.pgn';
         for (let n = 2; localStorage.getItem(STORAGE_PREFIX + path) !== null; n++) path = `${base}_${n}.pgn`;
       }
-      localStorage.setItem(STORAGE_PREFIX + path, game.toPGN(result, white, black, extra));
+      localStorage.setItem(STORAGE_PREFIX + path, saves.pgn(game, ...details));
       return path;
     },
 

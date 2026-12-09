@@ -12,16 +12,20 @@ class SavesMixin:
         computer = f"Computer (level {self.ai_level})"
         return ("Player", computer) if self.side else (computer, "Player")
 
-    def save(self):
-        """Save this game. The first save makes a new file in the saved-games
-        list; saving again later updates that same file."""
+    def saveDetails(self) -> dict:
+        """What a save records besides the moves: the result if the game ended
+        without mate, the players, the AI's level, the clocks."""
         white, black = self._playerNames()
         clocks = (self.timeLeft[True], self.timeLeft[False])
         limit = CLOCK_CHOICES[self.clockSetting] if clocks[0] is not None else None
+        return dict(result=self.forcedResult, white=white, black=black, mode=self.ai_depth,
+                    playerWhite=self.side, timeControl=limit, clocks=clocks, level=self.ai_level)
+
+    def save(self):
+        """Save this game. The first save makes a new file in the saved-games
+        list; saving again later updates that same file."""
         try:
-            self.saveFile = sg.save_game(self.saveDir, self.new, self.saveFile, self.forcedResult,
-                                         white, black, self.ai_depth, self.side, limit, clocks,
-                                         level=self.ai_level)
+            self.saveFile = sg.save_game(self.saveDir, self.new, self.saveFile, **self.saveDetails())
             self.toast("Game saved")
         except OSError as e:
             self.toast(f"Couldn't save: {e.strerror}")
@@ -45,6 +49,17 @@ class SavesMixin:
         except (OSError, ValueError) as e:
             self.toast(f"Couldn't load: {e}", 4000)
             return
+        self.resumeGame(loaded, info)
+        self.saveFile = info.path
+        # A game that was resigned / lost on time ends without mate on the board
+        result = loaded.loadedResult
+        if result in ('1-0', '0-1', '1/2-1/2') and loaded.result() == '*':
+            headline = {"1-0": "White wins", "0-1": "Black wins", "1/2-1/2": "Draw"}[result]
+            self.endGame(headline, "result of the saved game", result)
+        self.toast("Game loaded")
+
+    def resumeGame(self, loaded, info):
+        """Put a loaded game on the board, with its AI level, side and clocks."""
         self.ai_depth, self.side = info.mode, info.playerWhite
         if info.level:
             self.setLevel(info.level)
@@ -52,18 +67,11 @@ class SavesMixin:
             self.clockSetting = CLOCK_CHOICES.index(info.timeControl)
         self.newGame()
         self.new = loaded
-        self.saveFile = info.path
         clocks = info.clocks
         self.timeLeft = {True: clocks[0], False: clocks[1]} if clocks else {True: None, False: None}
         self.lastMoves = len(loaded.moveLog)
         self.clockAt = {self.lastMoves: dict(self.timeLeft)}
         self.browsing, self.m = False, False
-        # A game that was resigned / lost on time ends without mate on the board
-        result = loaded.loadedResult
-        if result in ('1-0', '0-1', '1/2-1/2') and loaded.result() == '*':
-            headline = {"1-0": "White wins", "0-1": "Black wins", "1/2-1/2": "Draw"}[result]
-            self.endGame(headline, "result of the saved game", result)
-        self.toast("Game loaded")
 
     # ── Saved games screen ────────────────────────────────────────────────
 

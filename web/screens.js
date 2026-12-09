@@ -205,13 +205,18 @@ Object.assign(App.prototype, {
 
   // Save this game. The first save makes a new entry in the saved-games list;
   // saving again later updates that same entry.
-  save() {
+  // What a save records besides the moves: the result if the game ended
+  // without mate, the players, the AI's level, the clocks
+  saveDetails() {
     const [white, black] = this.playerNames();
     const clocks = [this.timeLeft.true, this.timeLeft.false];
     const limit = clocks[0] !== null ? CLOCK_CHOICES[this.clockSetting] : null;
+    return [this.forcedResult, white, black, this.aiDepth, this.side, limit, clocks, this.aiLevel];
+  },
+
+  save() {
     try {
-      this.saveFile = ChessModel.saves.save(this.new, this.saveFile, this.forcedResult, white, black,
-        this.aiDepth, this.side, limit, clocks, this.aiLevel);
+      this.saveFile = ChessModel.saves.save(this.new, this.saveFile, this.saveDetails());
       this.toast('Game saved');
     } catch (error) {
       this.toast("Couldn't save in this browser");
@@ -230,25 +235,30 @@ Object.assign(App.prototype, {
       this.toast("Couldn't load that game", 4000);
       return;
     }
-    this.aiDepth = info.mode;
-    this.side = info.playerWhite;
-    if (info.level) this.setLevel(info.level);
-    if (CLOCK_CHOICES.includes(info.timeControl)) this.clockSetting = CLOCK_CHOICES.indexOf(info.timeControl);
-    this.newGame();
-    this.setGame(loaded);
+    this.resumeGame(loaded, info);
     this.saveFile = info.path;
-    const clocks = info.clocks;
-    this.timeLeft = clocks ? { true: clocks[0], false: clocks[1] } : { true: null, false: null };
-    this.lastMoves = loaded.moveLog.length;
-    this.clockAt = { [this.lastMoves]: Object.assign({}, this.timeLeft) };
-    this.browsing = false;
-    this.m = false;
     // A game that was resigned / lost on time ends without mate on the board
     const result = loaded.loadedResult;
     if (['1-0', '0-1', '1/2-1/2'].includes(result) && loaded.result() === '*') {
       this.endGame({ '1-0': 'White wins', '0-1': 'Black wins', '1/2-1/2': 'Draw' }[result], 'result of the saved game', result);
     }
     this.toast('Game loaded');
+  },
+
+  // Put a loaded game on the board, with its AI level, side and clocks
+  resumeGame(loaded, info) {
+    this.aiDepth = info.mode;
+    this.side = info.playerWhite;
+    if (info.level) this.setLevel(info.level);
+    if (CLOCK_CHOICES.includes(info.timeControl)) this.clockSetting = CLOCK_CHOICES.indexOf(info.timeControl);
+    this.newGame();
+    this.setGame(loaded);
+    const clocks = info.clocks;
+    this.timeLeft = clocks ? { true: clocks[0], false: clocks[1] } : { true: null, false: null };
+    this.lastMoves = loaded.moveLog.length;
+    this.clockAt = { [this.lastMoves]: Object.assign({}, this.timeLeft) };
+    this.browsing = false;
+    this.m = false;
   },
 
   openSaves() {
@@ -807,6 +817,119 @@ Object.assign(App.prototype, {
   },
 });
 
+// ══ Carrying the game over to a new browser tab ═══════════════════════════
+// The site the game is shown on has a button that opens it in a new tab, which
+// starts the game from nothing. So:
+// - while it runs, the game keeps its whole current state in localStorage under
+//   'chess-live' (autosave, called every frame, writes only when something changed);
+// - the site's button writes the time (Date.now()) to 'resume:' + the page's
+//   path. A game that starts and finds that stamp less than a minute old removes
+//   it and carries on from 'chess-live' instead of showing the menu.
+//
+// The state is JSON:
+//   {v: 1, screen: 'menu' | 'game' | 'review', saves: the Saved Games list is open,
+//    side, level, clock, flip, sound: the menu's settings,
+//    game:   {pgn: the game as a save's PGN text (moves, AI or two players, level, side, clocks),
+//             redo: undone moves, clockAt: the clocks after earlier moves (for undo),
+//             over: [headline, detail, result] once the game has ended, saveFile},
+//    review: {moves, at: moves shown, result}}
+
+const LIVE_KEY = 'chess-live', RESUME_PREFIX = 'resume:', RESUME_MS = 60000;
+
+Object.assign(App.prototype, {
+
+  // Everything needed to carry on where the game is now
+  snapshot() {
+    const screen = this.m ? 'menu' : this.reviewing ? 'review' : 'game';
+    const state = { v: 1, screen, saves: this.browsing, side: this.side, level: this.aiLevel,
+                    clock: this.clockSetting, flip: this.flip, sound: this.sounds.enabled };
+    if (screen === 'review') {
+      state.review = { moves: this.reviewMoves, at: this.reviewIndex, result: this.reviewResultText };
+    } else if (screen === 'game') {
+      const clockAt = {};
+      for (const [moves, t] of Object.entries(this.clockAt)) if (t.true !== null) clockAt[moves] = [t.true, t.false];
+      state.game = {
+        pgn: ChessModel.saves.pgn(this.new, ...this.saveDetails()),
+        redo: this.new.redoStack.map((m) => [m.start, m.end, m.promotion]),
+        clockAt,
+        over: this.gameEnded && this.gameOverText ? [...this.gameOverText, this.forcedResult] : null,
+        saveFile: this.saveFile,
+      };
+    }
+    return state;
+  },
+
+  // Put the game where snapshot() found it. Throws if the state can't be used.
+  restore(state) {
+    if (state.v !== 1 || !['menu', 'game', 'review'].includes(state.screen)) throw new Error('not a state this version understands');
+    this.side = !!state.side;
+    this.flip = !!state.flip;
+    this.sounds.enabled = !!state.sound;
+    this.setLevel(Number(state.level) || DEFAULT_LEVEL);
+    this.clockSetting = ((Number(state.clock) || 0) % CLOCK_CHOICES.length + CLOCK_CHOICES.length) % CLOCK_CHOICES.length;
+    if (state.screen === 'review') {
+      this.startReview(state.review.moves.map((move) => [move[0], move[1], move[2]]), state.review.result);
+      this.reviewStep(Number(state.review.at) || 0);
+    } else if (state.screen === 'game') {
+      const saved = state.game;
+      const loaded = Game.fromPGN(saved.pgn);
+      loaded.redoStack = saved.redo.map(([start, end, promotion]) => ({ start, end, promotion }));
+      this.resumeGame(loaded, new ChessModel.SaveInfo(null, saved.pgn));
+      for (const [moves, [white, black]] of Object.entries(saved.clockAt || {})) {
+        this.clockAt[moves] = { true: white, false: black };
+      }
+      if (saved.over) {
+        // As it was, without the sound of the game ending again
+        this.gameEnded = true;
+        this.gameOverText = [saved.over[0], saved.over[1]];
+        this.forcedResult = saved.over[2];
+      }
+      this.saveFile = saved.saveFile && ChessModel.saves.exists(saved.saveFile) ? saved.saveFile : null;
+    }
+    this.m = state.screen === 'menu';
+    if (state.saves) this.openSaves();
+  },
+
+  // Keep the current state in localStorage. Called every frame; it only
+  // writes when something has changed (running clocks count once a second).
+  autosave() {
+    const log = this.new.moveLog, redo = this.new.redoStack;
+    const changes = [this.m, this.browsing, this.reviewing, this.side, this.aiLevel, this.clockSetting, this.flip,
+      this.sounds.enabled, this.aiOn, log.length, log.length ? log[log.length - 1].san : '', redo.length,
+      this.timeLeft.true === null ? '' : fl(this.timeLeft.true), this.timeLeft.false === null ? '' : fl(this.timeLeft.false),
+      this.gameEnded, this.gameOverText, this.forcedResult, this.saveFile, this.reviewResultText].join('|');
+    if (changes === this.liveSaved) return;
+    this.liveSaved = changes;
+    try {
+      localStorage.setItem(LIVE_KEY, JSON.stringify(this.snapshot()));
+    } catch (error) { /* storage full or switched off: the game itself goes on */ }
+  },
+
+  // At startup: if the site has just asked for the game to carry on in this
+  // tab, restore it and return true. Otherwise, or if that fails, the game is
+  // left at a normal start (the menu).
+  resumeFromSite() {
+    let text;
+    try {
+      const key = RESUME_PREFIX + window.location.pathname;
+      const age = Date.now() - Number(localStorage.getItem(key) === null ? NaN : localStorage.getItem(key));
+      if (!(age >= 0 && age < RESUME_MS)) return false;
+      localStorage.removeItem(key);
+      text = localStorage.getItem(LIVE_KEY);
+    } catch (error) {
+      return false;
+    }
+    try {
+      this.restore(JSON.parse(text));
+      return true;
+    } catch (error) {
+      this.newGame();   // whatever was half restored is dropped
+      this.goToMenu();
+      return false;
+    }
+  },
+});
+
 // How many moves of the reviewed game are on the board
 Object.defineProperty(App.prototype, 'reviewIndex', { get() { return this.new.moveLog.length; } });
 
@@ -830,6 +953,7 @@ Object.defineProperty(App.prototype, 'reviewIndex', { get() { return this.new.mo
       const app = new App(canvas, api, engine, sheet, new Sounds(CONFIG.sounds || 'sounds'));
       message('');
       window.chessApp = app;   // for tests, and for the curious
+      app.resumeFromSite();    // carry on from another tab, if the site asked for that
       app.start();
     })
     .catch((error) => message('Chess could not start: ' + error));
