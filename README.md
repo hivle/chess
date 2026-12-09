@@ -3,7 +3,7 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 
 **A C++ backend.** The rules and the AI run on my own C++ chess engine, which started as [chess-cpp](https://github.com/hivle/chess-cpp) and now lives and is developed in this repo under `engine/`. The window, menus and saved games are Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish, and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
 
-**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second), the old Python rules and Python AI were removed so the C++ engine is the only one, the browser version uses it for the rules too, and there is a new quick-loading [lite version](#play-in-your-browser) written in JavaScript.
+**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second) and an opening book, the old Python rules and Python AI were removed so the C++ engine is the only one, there are sound effects, and the [web version](#play-in-your-browser) was rewritten for HTML5 canvas: the same game, loading in a second instead of downloading Python first.
 
 | Playing the AI | Title screen |
 |---|---|
@@ -14,16 +14,15 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 | ![Game Review marking 3...Nf6 as a blunder, with an arrow showing the move that stops the mate](screenshots/review.png) | ![Game Review summary with accuracy and move grades](screenshots/review_summary.png) |
 
 ## Play in your browser
-No download, two versions:
+**https://hivle.github.io/chess/** — no download, and it starts in a second or two.
 
-- **Full version: https://hivle.github.io/chess/** — the same pygame game as the desktop app, running in the browser with [pygbag](https://pygame-web.github.io/). The first visit downloads about 10–20 MB (Python and pygame); after that it loads faster. Saved games are kept in your browser, and there's no Quit button (just close the tab).
-- **Lite version: https://hivle.github.io/chess/lite/** — a small page in plain JavaScript that is on screen almost at once (under 300 KB in all, against 10–20 MB). Play the computer at any of the 10 levels or a 2-player game, with undo/redo, flip board, sound and a move list. It works on a phone. It doesn't have saved games, clocks or Game Review: use the full version for those.
+The web version is the same game drawn on an HTML5 canvas in JavaScript (`web/`): the same menu and AI level dial, clocks, saved games, Game Review, sounds and openings, laid out pixel for pixel like the desktop app. It works with a mouse, a keyboard or a touch screen. Saved games are kept in your browser, and there's no Quit button (just close the tab).
 
-![The lite version: a knight selected while in check, with the one square it may go to](screenshots/lite.png)
+Underneath it is the same C++ engine, compiled to WebAssembly. The page asks it for the rules directly, and a second copy in a Web Worker does the AI's thinking and Game Review, so the page never freezes.
 
-Both run the C++ engine compiled to WebAssembly. The page asks it for the rules directly, and a second copy in a Web Worker does the AI's thinking, so the page never freezes while it thinks.
+(An earlier web version ran the Python game itself in the browser with pygbag. It looked the same but had to download 10–20 MB of Python and pygame first; the canvas version replaced it.)
 
-To build the website yourself you need [Emscripten](https://emscripten.org/) (`em++`, to compile the engine) and `pip install pygbag`; then `python build_web.py --serve` and open http://localhost:8000 (lite version: http://localhost:8000/lite/). `build_web/web.zip` is ready to upload to itch.io.
+To build the website yourself you need [Emscripten](https://emscripten.org/) (`em++`, to compile the engine); then `python build_web.py --serve` and open http://localhost:8000. `build_web/web.zip` is ready to upload to itch.io.
 
 ## Download and play (no Python needed)
 Ready-made apps are built automatically for every update to `main`:
@@ -112,7 +111,7 @@ In the terminal version, type moves like `e2e4` (add a letter to promote, e.g. `
 ## The C++ engine
 The engine is my own, written from scratch. It began as a separate project, [chess-cpp](https://github.com/hivle/chess-cpp), and was merged into this repo under `engine/` with `git subtree` (history included, no submodule). It is now developed here. No Stockfish and no other engine; its opening book is a hand-written list in this repo.
 
-There is one implementation of chess in this project, and it is this engine. The desktop apps, the terminal version, the browser version and the lite version all ask it which moves are legal, whether a king is in check, and what the computer should play. (Until recently the game also carried its original Python rules and a Python AI as a fallback; they were removed once the engine ran everywhere.)
+There is one implementation of chess in this project, and it is this engine. The desktop apps, the terminal version and the web version all ask it which moves are legal, whether a king is in check, and what the computer should play. (Until recently the game also carried its original Python rules and a Python AI as a fallback; they were removed once the engine ran everywhere.)
 
 How the pieces fit:
 
@@ -124,19 +123,19 @@ How the pieces fit:
 | `native/openings.txt`, `native/book.*` | The opening book: about 140 common openings by name, and the code that plays from them. `make_book.py` checks every move is legal and turns the list into `book_data.h` for the engine |
 | `build_engine.py` | Compiles all of that into one shared library (`.dll` / `.so` / `.dylib`) |
 | `engine_native.py` | Loads the library into Python with `ctypes` |
-| `native/web/`, `engine_web.py` | The same engine in the browser, as WebAssembly: on the page for the rules, in a Web Worker for the AI |
+| `native/web/` | The same engine in the browser, as WebAssembly: on the page for the rules, in a Web Worker for the AI |
 | `game.py` | `Board`, the class the rest of the game uses. The engine decides the rules; Python keeps the game record: undo/redo, move notation, PGN, the repetition list. |
 | `ai.py`, `review.py` | Difficulty levels and Game Review, on top of the engine's search |
 | `play.py`, `ui_*.py` | The pygame window: board and game loop in `play.py`; menu, saved games, review screens and sound in their own files |
 | `sounds/`, `make_sounds.py` | The sound effects. They are generated from scratch by `make_sounds.py` (decaying tones and a little noise), so there are no outside audio files here |
-| `lite/` | The lite version: HTML, CSS and JavaScript on the same WebAssembly engine |
+| `web/` | The web version: the game again in JavaScript on an HTML5 canvas (`app.js` and `screens.js` mirror `play.py` and `ui_*.py`; `model.js` mirrors `game.py`, `savegames.py` and `review.py`). `make_font_metrics.py` measures how pygame spaces the font, so both versions lay text out identically |
 
 ## The AI
 The AI is deliberately home-made. It gives a casual player a real game, and it is far weaker than Stockfish or any serious engine.
 
 **What it does** (`native/search.cc`): alpha-beta search with iterative deepening and a time budget, a transposition table, move ordering (captures first, then killer and history moves), null-move pruning, late-move reductions, a check extension and a capture search at the end of each line. It judges positions by material, piece placement, pawn structure (doubled, isolated and passed pawns) and king safety, and treats a repeated position or the fifty-move rule as a draw. Among moves it scores (nearly) the same it picks at random, so games vary.
 
-**Openings.** From level 3 up, the AI knows about 140 common openings (Ruy Lopez, Sicilian, Queen's Gambit, King's Indian, London System and so on, `native/openings.txt`). While the game follows one it plays the book move at once, choosing at random where the book has several, so it opens sensibly and differently each game. Positions are recognised whatever order the moves came in. The opening's name is shown in the window title (in the lite version, under the status line; in the terminal version, with `moves`). To add an opening, add a line to `native/openings.txt` and run `python make_book.py`. Game Review doesn't use the book: it always works the moves out.
+**Openings.** From level 3 up, the AI knows about 140 common openings (Ruy Lopez, Sicilian, Queen's Gambit, King's Indian, London System and so on, `native/openings.txt`). While the game follows one it plays the book move at once, choosing at random where the book has several, so it opens sensibly and differently each game. Positions are recognised whatever order the moves came in. The opening's name is shown in the window title (in the terminal version, with `moves`). To add an opening, add a line to `native/openings.txt` and run `python make_book.py`. Game Review doesn't use the book: it always works the moves out.
 
 **The dial.** Levels 1–5 look a fixed number of half-moves ahead (1, 1, 2, 3, 4), and the low ones choose loosely among near-equal moves so they make mistakes. Levels 6–10 think for a fixed time per move: 0.2, 0.5, 1, 2 and 4 seconds.
 
@@ -170,4 +169,4 @@ make -C engine test             # the engine's own tests
 ```
 The tests need a C++ compiler, because the engine is the rules. They include playing random games and checking the game's board against the engine after every move, and the engine's move counts (perft) against known values.
 
-The website has two more checks, which the **Web version** workflow runs on every change: `node native/web/selftest.js build_web/site` runs the WebAssembly engine in Node, and `node lite/browser_test.js build_web/site` plays the lite version in a real browser (mate, undo, promotion, castling, a game against the AI).
+The website has two more checks, which the **Web version** workflow runs on every change: `node native/web/selftest.js build_web/site` runs the WebAssembly engine in Node, and `node web/browser_test.js build_web/site` plays the web version in a real browser (menu and dial, a game against the AI with a clock, saved games, promotion, Game Review, sound, a phone-sized touch screen).

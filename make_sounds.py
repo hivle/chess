@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Make the game's sound effects (sounds/*.ogg).
+"""Make the game's sound effects (sounds/*.ogg for the desktop game, and the
+same sounds as *.mp3 for the web version).
 
 The sounds are generated here from scratch - short decaying tones and a
 little noise, shaped to sound like wooden pieces - so there are no outside
@@ -106,4 +107,8 @@ if __name__ == '__main__':
             ogg = os.path.join(OUT, name + '.ogg')
             subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', wav, '-c:a', 'libvorbis',
                             '-q:a', '4', '-map_metadata', '-1', '-bitexact', ogg], check=True)
-            print(f"{ogg}  ({len(samples) / RATE:.2f} s, {os.path.getsize(ogg)} bytes)")
+            # The same sound as MP3 for the web version: every browser plays MP3
+            mp3 = os.path.join(OUT, name + '.mp3')
+            subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', wav, '-c:a', 'libmp3lame',
+                            '-q:a', '4', '-map_metadata', '-1', '-bitexact', mp3], check=True)
+            print(f"{ogg}  ({len(samples) / RATE:.2f} s, {os.path.getsize(ogg)} + {os.path.getsize(mp3)} bytes)")
