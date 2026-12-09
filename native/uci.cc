@@ -8,6 +8,7 @@
 // (movetime / wtime btime winc binc / depth / nodes / infinite), stop, quit,
 // and one option, OwnBook (use the opening book; off by default).
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <iostream>
 #include <random>
@@ -35,6 +36,7 @@ struct Uci {
     std::thread searching;
     bool ownBook = false;
     bool endless = false;   // the running search has no limit of its own ("go infinite")
+    std::atomic<bool> running{false};   // true until the search thread has printed its move
     std::mt19937 random{std::random_device{}()};
 
     ~Uci() {
@@ -42,16 +44,26 @@ struct Uci {
         // allowed to finish and print its move, so "go depth 6" then "quit" from a
         // script still answers. Only an endless one has to be stopped.
         if (searching.joinable()) {
-            if (endless) ce_stop(game);
+            if (endless) stopSearch();
             searching.join();
         }
         ce_free(game);
     }
 
-    // Wait for a running search to end (after telling it to stop)
+    // Tell the running search to stop, until it has. (Asked once, the request
+    // could arrive before the search has begun, and a search clears old
+    // requests as it starts.)
+    void stopSearch() {
+        while (running.load()) {
+            ce_stop(game);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    // Stop a running search and wait for it to end
     void finish() {
         if (searching.joinable()) {
-            ce_stop(game);
+            stopSearch();
             searching.join();
         }
     }
@@ -116,9 +128,11 @@ struct Uci {
             }
         }
         endless = infinite || (limits.time_ms == 0 && limits.max_nodes == 0 && limits.max_depth >= 64);
+        running.store(true);
         searching = std::thread([this, limits] {
             ce_search_result found{};
             ce_search(game, &limits, &found);
+            running.store(false);
             // The score is from White's side; UCI wants it from the side to move
             int score = ce_white_to_move(game) ? found.score : -found.score;
             std::cout << "info depth " << found.depth << " score cp " << score << " nodes " << found.nodes

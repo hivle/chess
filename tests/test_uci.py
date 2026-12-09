@@ -90,3 +90,13 @@ def test_rating_estimate_arithmetic():
     # Results against several ratings are pooled
     rating, _ = bench_elo.estimate({1600: [1] * 9 + [0], 2000: [0] * 9 + [1]})
     assert abs(rating - 1800) < 1
+
+
+def test_quit_lets_a_limited_search_finish_but_ends_an_endless_one(program):
+    # "go depth N" then "quit" straight away, as a script sends them: the answer still comes
+    out = talk(program, 'position startpos', 'go depth 7')
+    assert any(line.startswith('info depth 7 ') for line in out)
+    # an endless search is stopped, however early the quit (or stop) arrives
+    for _ in range(5):
+        assert len(best(talk(program, 'position startpos', 'go infinite'))) == 4
+        assert len(best(talk(program, 'position startpos', 'go infinite', 'stop'))) == 4
