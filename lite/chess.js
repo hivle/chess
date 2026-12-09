@@ -301,6 +301,7 @@
     else status = (whiteToMove() ? 'White' : 'Black') + ' to move'
       + (checked >= 0 ? ' (check)' : '');
     $('status').textContent = status;
+    $('opening').textContent = api.opening(game);   // e.g. "Sicilian Defence, Najdorf"; empty if unknown
 
     const list = $('moves');
     list.textContent = '';

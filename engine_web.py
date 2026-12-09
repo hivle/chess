@@ -58,7 +58,7 @@ def ready() -> bool:
 def request(moves, fen: str, **limits):
     """Ask the worker to search. moves: the game so far as (start, end,
     promotion) with squares as names ('e2'); fen: the current position;
-    limits: max_depth, time_ms, tie_margin, seed, max_nodes.
+    limits: max_depth, time_ms, tie_margin, seed, max_nodes, use_book.
     Returns a handle for poll(), or None if the request couldn't be sent."""
     engine = _engine()
     if engine is None:
@@ -229,13 +229,16 @@ class Game:
     def evaluate(self) -> int:
         return int(self._js.evaluate(self._g))
 
+    def opening(self) -> str:
+        return str(self._js.opening(self._g))
+
     def search(self, max_depth: int = 64, time_ms: int = 0, max_nodes: int = 0,
-               tie_margin: int = 0, seed: int = 0) -> SearchResult:
+               tie_margin: int = 0, seed: int = 0, use_book: bool = False) -> SearchResult:
         """Search right here on the page, which freezes it until the answer
         is there: only for very short searches. The game's own AI moves go to
         the worker instead (request / poll above)."""
         limits = {'max_depth': max_depth, 'time_ms': time_ms, 'max_nodes': max_nodes,
-                  'tie_margin': tie_margin, 'seed': seed & 0xFFFFFFFF}
+                  'tie_margin': tie_margin, 'seed': seed & 0xFFFFFFFF, 'use_book': bool(use_book)}
         return SearchResult(json.loads(str(self._js.search(self._g, json.dumps(limits)))))
 
     def stop(self):

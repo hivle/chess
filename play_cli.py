@@ -139,6 +139,8 @@ def main():
             print(HELP)
         elif cmd == "moves":
             print("  " + (board.moveText() or "No moves yet."))
+            if ai.opening_name(board):
+                print("  Opening: " + ai.opening_name(board))
         elif cmd == "review":
             printReview(board)
         elif cmd == "undo":

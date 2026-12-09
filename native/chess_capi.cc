@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../engine/chess.h"
+#include "book.h"
 #include "search.h"
 
 // One game. The engine's Board does the rules; `keys` remembers every position
@@ -154,6 +155,17 @@ int ce_search(ce_game* g, const ce_limits* limits, ce_search_result* out) {
     if (!g || !limits || !out) return 0;
     try {
         g->stop.store(false);
+        if (limits->use_book) {
+            int from = -1, to = -1;
+            int known = book::pick(g->board, limits->seed, from, to);
+            if (known > 0) {
+                *out = ce_search_result{};
+                out->from = from;
+                out->to = to;
+                out->equal_moves = known;
+                return 1;
+            }
+        }
         // Search a fresh board set up from the current position. The engine checks
         // threefold repetition against its whole move history on every move, which
         // would slow a long game's search; the search gets the earlier positions as
@@ -167,6 +179,20 @@ int ce_search(ce_game* g, const ce_limits* limits, ce_search_result* out) {
         out->from = out->to = -1;
         return 0;
     }
+}
+
+int ce_opening_name(const ce_game* g, char* out, int capacity) {
+    if (!g || !out || capacity < 1) return -1;
+    try {
+        std::string name = book::name(g->keys);
+        if (static_cast<int>(name.size()) + 1 > capacity) return -1;
+        std::memcpy(out, name.c_str(), name.size() + 1);
+        return static_cast<int>(name.size());
+    } catch (...) { out[0] = 0; return 0; }
+}
+
+int ce_book_lines(void) {
+    try { return book::lines(); } catch (...) { return 0; }
 }
 
 void ce_stop(ce_game* g) {

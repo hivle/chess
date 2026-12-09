@@ -65,6 +65,7 @@
     result: function (game) { return rules.api.result(game); },
     perft: function (game, depth) { return rules.api.perft(game, depth); },
     evaluate: function (game) { return rules.api.evaluate(game); },
+    opening: function (game) { return rules.api.opening(game); },
     // A search right here on the page (it freezes the page while it runs, so
     // only for very short ones); limits and the answer are JSON text.
     search: function (game, limits) { return JSON.stringify(rules.api.search(game, JSON.parse(limits))); },

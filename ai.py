@@ -18,19 +18,22 @@ engine = game.engine  # the C++ engine: a compiled library on the desktop, WebAs
 #     time_ms = thinking time per move, tie_margin = moves within this many
 #     centipawns of the best count as equally good and one is picked at
 #     random - a big margin makes the low levels slip up.
+#     use_book = in a known opening, play from the engine's opening book
+#     (native/openings.txt) instead of working the move out. The two weakest
+#     levels don't know any openings.
 #   tier: the older three-step setting (1 Easy, 2 Medium, 3 Hard) the level
 #     belongs to; saved games and the command-line game still use it.
 LEVELS = {
     1:  dict(name='Easy',   tier=1, limits=dict(max_depth=1, tie_margin=200)),
     2:  dict(name='Easy',   tier=1, limits=dict(max_depth=1, tie_margin=60)),
-    3:  dict(name='Easy',   tier=1, limits=dict(max_depth=2, tie_margin=30)),
-    4:  dict(name='Medium', tier=2, limits=dict(max_depth=3, tie_margin=15)),
-    5:  dict(name='Medium', tier=2, limits=dict(max_depth=4, tie_margin=10)),
-    6:  dict(name='Medium', tier=2, limits=dict(max_depth=64, time_ms=200, tie_margin=5)),
-    7:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=500, tie_margin=3)),
-    8:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=1000, tie_margin=3)),
-    9:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=2000, tie_margin=3)),
-    10: dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=4000, tie_margin=3)),
+    3:  dict(name='Easy',   tier=1, limits=dict(max_depth=2, tie_margin=30, use_book=True)),
+    4:  dict(name='Medium', tier=2, limits=dict(max_depth=3, tie_margin=15, use_book=True)),
+    5:  dict(name='Medium', tier=2, limits=dict(max_depth=4, tie_margin=10, use_book=True)),
+    6:  dict(name='Medium', tier=2, limits=dict(max_depth=64, time_ms=200, tie_margin=5, use_book=True)),
+    7:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=500, tie_margin=3, use_book=True)),
+    8:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=1000, tie_margin=3, use_book=True)),
+    9:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=2000, tie_margin=3, use_book=True)),
+    10: dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=4000, tie_margin=3, use_book=True)),
 }
 MIN_LEVEL, MAX_LEVEL, DEFAULT_LEVEL = 1, 10, 4
 # The three old settings (Easy / Medium / Hard = 1 / 2 / 3) as dial levels
@@ -128,6 +131,13 @@ def analyse(board: Board, depth: int, position=None) -> tuple[int, AIMove | None
         return 0, None
     found = g.search(max_depth=max(1, depth))
     return found.score, _move(found)
+
+
+def opening_name(board: Board) -> str:
+    """The name of the opening the game has followed, from the engine's
+    opening book: 'Sicilian Defence, Najdorf'. '' if it isn't a known one."""
+    g = engine_game(board)
+    return g.opening() if g is not None else ''
 
 
 def evaluate(board: Board) -> int:

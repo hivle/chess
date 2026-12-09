@@ -13,7 +13,7 @@
 'use strict';
 
 function chessEngineApi(m) {
-  if (m._ce_abi_version() !== 1) throw new Error('engine version mismatch');
+  if (m._ce_abi_version() !== 2) throw new Error('engine version mismatch');
   // Scratch memory shared by every call (the engine never keeps these pointers)
   const bufA = m._malloc(4 * 256);
   const bufB = m._malloc(4 * 256);
@@ -62,13 +62,17 @@ function chessEngineApi(m) {
     result: (game) => m._ce_result(game),
     perft: (game, depth) => Number(m._ce_perft(game, depth)),
     evaluate: (game) => m._ce_eval(game),
+    // The name of the opening the game has followed ('' if none)
+    opening: (game) => (m._ce_opening_name(game, bufA, 256) > 0 ? m.UTF8ToString(bufA) : ''),
+    bookLines: () => m._ce_book_lines(),
 
-    // limits: {max_depth, time_ms, max_nodes, tie_margin, seed}, all optional.
+    // limits: {max_depth, time_ms, max_nodes, tie_margin, seed, use_book}, all optional.
+    // use_book: in a known opening, answer at once from the opening book (depth 0).
     // Returns {from, to, promotion, score, depth, nodes, time_ms, equal_moves};
     // from is -1 when the side to move has no move.
     search(game, limits) {
       const L = limits || {};
-      // struct ce_limits { int max_depth; int time_ms; long long max_nodes; int tie_margin; unsigned seed; }
+      // struct ce_limits { int max_depth; int time_ms; long long max_nodes; int tie_margin; unsigned seed; int use_book; }
       const input = bufA;
       m.HEAP32[input >> 2] = L.max_depth || 64;
       m.HEAP32[(input + 4) >> 2] = L.time_ms || 0;
@@ -76,6 +80,7 @@ function chessEngineApi(m) {
       m.HEAP32[(input + 12) >> 2] = 0;
       m.HEAP32[(input + 16) >> 2] = L.tie_margin || 0;
       m.HEAPU32[(input + 20) >> 2] = (L.seed || 0) >>> 0;
+      m.HEAP32[(input + 24) >> 2] = L.use_book ? 1 : 0;
       // struct ce_search_result { int from, to, promotion, score, depth; long long nodes; int time_ms, equal_moves; }
       const out = bufB;
       m._ce_search(game, input, out);

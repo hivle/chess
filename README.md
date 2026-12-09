@@ -110,7 +110,7 @@ The buttons in the bar under the board do the same as R, D, S and L. The window 
 In the terminal version, type moves like `e2e4` (add a letter to promote, e.g. `e7e8n`), or `undo`, `redo`, `moves`, `review`, `resign`, `draw`, `save`, `saves` (list your saved games), `load 2` / `delete 2` (game number 2 in that list), `help`, `quit`.
 
 ## The C++ engine
-The engine is my own, written from scratch. It began as a separate project, [chess-cpp](https://github.com/hivle/chess-cpp), and was merged into this repo under `engine/` with `git subtree` (history included, no submodule). It is now developed here. No Stockfish, no other engine, no opening book.
+The engine is my own, written from scratch. It began as a separate project, [chess-cpp](https://github.com/hivle/chess-cpp), and was merged into this repo under `engine/` with `git subtree` (history included, no submodule). It is now developed here. No Stockfish and no other engine; its opening book is a hand-written list in this repo.
 
 There is one implementation of chess in this project, and it is this engine. The desktop apps, the terminal version, the browser version and the lite version all ask it which moves are legal, whether a king is in check, and what the computer should play. (Until recently the game also carried its original Python rules and a Python AI as a fallback; they were removed once the engine ran everywhere.)
 
@@ -121,6 +121,7 @@ How the pieces fit:
 | `engine/` | The engine: a `Board` class with the rules of chess, and its own tests (`make -C engine test`, including perft move counts) |
 | `native/chess_capi.*` | A small C interface around `Board`, so other languages can call it |
 | `native/search.*` | The AI: evaluation and search |
+| `native/openings.txt`, `native/book.*` | The opening book: about 140 common openings by name, and the code that plays from them. `make_book.py` checks every move is legal and turns the list into `book_data.h` for the engine |
 | `build_engine.py` | Compiles all of that into one shared library (`.dll` / `.so` / `.dylib`) |
 | `engine_native.py` | Loads the library into Python with `ctypes` |
 | `native/web/`, `engine_web.py` | The same engine in the browser, as WebAssembly: on the page for the rules, in a Web Worker for the AI |
@@ -134,6 +135,8 @@ How the pieces fit:
 The AI is deliberately home-made. It gives a casual player a real game, and it is far weaker than Stockfish or any serious engine.
 
 **What it does** (`native/search.cc`): alpha-beta search with iterative deepening and a time budget, a transposition table, move ordering (captures first, then killer and history moves), null-move pruning, late-move reductions, a check extension and a capture search at the end of each line. It judges positions by material, piece placement, pawn structure (doubled, isolated and passed pawns) and king safety, and treats a repeated position or the fifty-move rule as a draw. Among moves it scores (nearly) the same it picks at random, so games vary.
+
+**Openings.** From level 3 up, the AI knows about 140 common openings (Ruy Lopez, Sicilian, Queen's Gambit, King's Indian, London System and so on, `native/openings.txt`). While the game follows one it plays the book move at once, choosing at random where the book has several, so it opens sensibly and differently each game. Positions are recognised whatever order the moves came in. The opening's name is shown in the window title (in the lite version, under the status line; in the terminal version, with `moves`). To add an opening, add a line to `native/openings.txt` and run `python make_book.py`. Game Review doesn't use the book: it always works the moves out.
 
 **The dial.** Levels 1–5 look a fixed number of half-moves ahead (1, 1, 2, 3, 4), and the low ones choose loosely among near-equal moves so they make mistakes. Levels 6–10 think for a fixed time per move: 0.2, 0.5, 1, 2 and 4 seconds.
 

@@ -67,6 +67,7 @@ async function main() {
   await move('e2', 'e5');
   check('an illegal move is not played', (await moves()) === '');
   await move('f2', 'f3'); await move('e7', 'e5'); await move('g2', 'g4'); await move('d8', 'h4');
+  check('an unusual start has no opening name', (await page.textContent('#opening')) === '');
   check("fool's mate is recognised", /Checkmate\. Black wins/.test(await status()), await status());
   check('moves are written in standard notation', (await moves()) === 'f3 e5 g4 Qh4#', await moves());
   check('the checked king is marked', await page.locator('.square.check').count() === 1);
@@ -107,6 +108,8 @@ async function main() {
   await page.waitForFunction(() => window.chessLite.state.moves.length === 2, null, { timeout: 20000 });
   const frames = await page.evaluate(() => window.__frames);
   check('the computer answers 1. e4', true, `(${await moves()}, after ${Date.now() - asked} ms, ${frames} frames drawn meanwhile)`);
+  check('the opening is named', /King's Pawn|Sicilian|French|Caro-Kann|Scandinavian|Pirc|Modern|Alekhine/.test(await page.textContent('#opening')),
+    await page.textContent('#opening'));
   check('its search ran in the worker', (await page.evaluate(() => window.chessLite.worker())) === 'ready');
   await page.click('#undo');
   check('undo against the computer takes back both moves', (await moves()) === '');

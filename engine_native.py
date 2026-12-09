@@ -15,7 +15,7 @@ import ctypes
 import os
 import sys
 
-ABI_VERSION = 1
+ABI_VERSION = 2
 _LIB_NAMES = {'win32': 'chessengine.dll', 'darwin': 'libchessengine.dylib'}
 
 _lib = None
@@ -29,7 +29,7 @@ MATE_SCORE = 90000  # |score| above this means a forced mate
 class _Limits(ctypes.Structure):
     _fields_ = [('max_depth', ctypes.c_int), ('time_ms', ctypes.c_int),
                 ('max_nodes', ctypes.c_longlong), ('tie_margin', ctypes.c_int),
-                ('seed', ctypes.c_uint)]
+                ('seed', ctypes.c_uint), ('use_book', ctypes.c_int)]
 
 
 class _SearchResult(ctypes.Structure):
@@ -132,6 +132,7 @@ def _declare(lib):
         'ce_perft': (ctypes.c_longlong, [p, i]), 'ce_eval': (i, [p]),
         'ce_search': (i, [p, ctypes.POINTER(_Limits), ctypes.POINTER(_SearchResult)]),
         'ce_stop': (None, [p]),
+        'ce_opening_name': (i, [p, ctypes.c_char_p, i]), 'ce_book_lines': (i, []),
     }
     for name, (restype, argtypes) in signatures.items():
         fn = getattr(lib, name)
@@ -218,11 +219,20 @@ class Game:
         """Centipawns from White's side."""
         return self._lib.ce_eval(self._g)
 
+    def opening(self) -> str:
+        """The name of the opening this game has followed ('' if none), from
+        the engine's opening book. Needs the game's moves to have been played
+        on this object (not just a position set with set_fen)."""
+        buf = ctypes.create_string_buffer(128)
+        return buf.value.decode('utf-8', 'replace') if self._lib.ce_opening_name(self._g, buf, 128) > 0 else ''
+
     def search(self, max_depth: int = 64, time_ms: int = 0, max_nodes: int = 0,
-               tie_margin: int = 0, seed: int = 0) -> _SearchResult:
-        """Find the best move. ctypes releases Python's lock while the C++ code
-        runs, so a search in a background thread doesn't freeze the window."""
-        limits = _Limits(max_depth, time_ms, max_nodes, tie_margin, seed & 0xFFFFFFFF)
+               tie_margin: int = 0, seed: int = 0, use_book: bool = False) -> _SearchResult:
+        """Find the best move. use_book: in a known opening, answer at once
+        with a move from the opening book (its depth is then 0). ctypes
+        releases Python's lock while the C++ code runs, so a search in a
+        background thread doesn't freeze the window."""
+        limits = _Limits(max_depth, time_ms, max_nodes, tie_margin, seed & 0xFFFFFFFF, int(bool(use_book)))
         result = _SearchResult()
         self._lib.ce_search(self._g, ctypes.byref(limits), ctypes.byref(result))
         return result

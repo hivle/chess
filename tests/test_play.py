@@ -747,3 +747,18 @@ def test_no_sound_device_is_not_an_error(g, monkeypatch):
     g.sounds._loaded = None
     g.sounds.play('move')
     assert g.sounds._loaded == {}
+
+
+# ── Opening names ─────────────────────────────────────────────────────
+
+def test_window_title_names_the_opening(g):
+    g.ai_depth = 0; g.newGame(); g.m = False
+    frames(g)
+    assert g.caption == "Chess"
+    click_square(g, 'e2'); click_square(g, 'e4')
+    click_square(g, 'c7'); click_square(g, 'c5')
+    assert g.caption == "Chess  |  Sicilian Defence  |  1. e4 c5"
+    click_square(g, 'a2'); click_square(g, 'a3')      # out of the book: the name stays
+    assert g.caption.startswith("Chess  |  Sicilian Defence  |  ")
+    g.undo(g.side); frames(g); g.undo(g.side); frames(g)
+    assert g.caption == "Chess  |  King's Pawn Opening  |  1. e4"

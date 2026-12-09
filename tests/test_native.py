@@ -320,3 +320,63 @@ def test_review_finds_the_blunder():
     rv = review.review_moves(moves)
     assert [r.label for r in rv][5] == 'Blunder' and rv[6].label == 'Best'
     assert rv[6].san == 'Qxf7#'
+
+
+# ── The opening book ──────────────────────────────────────────────────
+
+def played(*moves):
+    b = Board()
+    for m in moves:
+        assert b.move(m[:2], m[2:]), m
+    return b
+
+
+def test_book_file_is_legal_and_up_to_date():
+    """openings.txt is the book people edit; book_data.h is what the engine
+    reads. Every line must be legal and the two must match."""
+    import make_book
+    lines = make_book.read_lines()        # exits with the line number if a move is illegal
+    with open(make_book.OUT, encoding='utf-8') as f:
+        assert f.read() == make_book.render(lines), "run: python make_book.py"
+    assert len(lines) > 80 and len({name for name, _ in lines}) == len(lines)   # no name twice
+    assert engine_native.load().ce_book_lines() == len(lines)   # the engine accepted every line
+
+
+def test_openings_are_named():
+    assert ai.opening_name(Board()) == ''
+    assert ai.opening_name(played('e2e4', 'c7c5')) == 'Sicilian Defence'
+    assert ai.opening_name(played('e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5')) == 'Ruy Lopez'
+    # The name sticks once the game leaves the book...
+    assert ai.opening_name(played('e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'h7h5')) == 'Ruy Lopez'
+    # ...and a position is recognised whatever order the moves came in
+    assert ai.opening_name(played('g1f3', 'd7d5', 'd2d4', 'g8f6', 'c1f4', 'e7e6', 'e2e3', 'f8d6',
+                                  'f4g3', 'e8g8')) == 'London System, with Nf3'
+    assert ai.opening_name(played('a2a3', 'h7h6')) == ''
+
+
+def test_book_moves_are_instant_and_legal():
+    b = played('e2e4', 'e7e5', 'g1f3')
+    g = ai.engine_game(b)
+    found = g.search(max_depth=30, use_book=True, seed=3)
+    assert found.found and found.depth == 0 and found.nodes == 0
+    assert b.isLegal(name(found.start), name(found.end))
+    # Different seeds choose different book moves; the same seed the same one
+    choices = {(g.search(use_book=True, seed=s).start, g.search(use_book=True, seed=s).end) for s in range(12)}
+    assert len(choices) == found.equal_moves >= 3          # Nc6, Nf6, d6
+    # Without use_book, and out of the book, it searches
+    assert g.search(max_depth=2).depth == 2
+    assert ai.engine_game(played('a2a3', 'h7h6')).search(max_depth=2, use_book=True).depth == 2
+
+
+def test_levels_from_three_up_know_openings():
+    assert [bool(ai.LEVELS[i]['limits'].get('use_book')) for i in range(1, 11)] == [False, False] + [True] * 8
+    # A long main line: the AI follows the book all the way when both sides do
+    b = Board()
+    for _ in range(8):
+        move = ai.best_move(b, level=8)     # would take 1 second each if it searched
+        b.move(move[0], move[1], promotion=move.promotion)
+    assert ai.opening_name(b) != '' and len(b.moveLog) == 8
+
+
+def test_review_does_not_use_the_book():
+    assert ai.analyse(Board(), 2)[1] is not None and ai.engine_game(Board()).search(max_depth=2).depth == 2

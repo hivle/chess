@@ -30,6 +30,7 @@ createChessEngine({ wasmBinary: wasm }).then((module) => {
   const name = (i) => 'abcdefgh'[i % 8] + (8 - Math.floor(i / 8));
   const game = api.create();
   check('perft(3) = 8902', api.perft(game, 3) === 8902);
+  check('opening book loaded', api.bookLines() > 50);
   check('20 legal moves at the start', api.legalAll(game).length === 20);
   const pawn = api.legalFrom(game, 52);
   check('e2 pawn: e3, e4', pawn.quiet.map(name).sort().join() === 'e3,e4' && pawn.captures.length === 0);
@@ -47,6 +48,13 @@ createChessEngine({ wasmBinary: wasm }).then((module) => {
   const found = api.search(game, { max_depth: 4 });
   check('search finds a move', found.from >= 0 && found.depth === 4 && found.nodes > 0,
     `(${name(found.from)}${name(found.to)}, depth ${found.depth}, ${found.nodes} positions)`);
+  // The opening book
+  api.replay(game, [[52, 36, 'q'], [10, 26, 'q']], '');   // 1. e4 c5
+  check('opening book: the game is named', api.opening(game) === 'Sicilian Defence', `(${api.opening(game)}, ${api.bookLines()} lines)`);
+  const fromBook = api.search(game, { max_depth: 4, use_book: true, seed: 7 });
+  check('opening book: a move without searching', fromBook.from >= 0 && fromBook.depth === 0 && fromBook.nodes === 0,
+    `(${name(fromBook.from)}${name(fromBook.to)})`);
+  check('opening book: off unless asked for', api.search(game, { max_depth: 2 }).depth === 2);
   api.free(game);
   console.log(process.exitCode ? 'SELFTEST FAILED' : 'SELFTEST PASSED');
 }).catch((error) => { console.error(error); process.exit(1); });

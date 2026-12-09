@@ -44,6 +44,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.flip = flip
         self.sounds = ui_sound.Sounds()   # M or the menu switch turns them off
         self.soundAt = None               # (board, moves played) the last time a sound was considered
+        self.opening, self.openingAt = '', None   # the opening's name, and the position it was looked up for
         self.m = True            # True while the menu is showing
         self.side = side         # the colour you play (shown at the bottom)
         # The computer opponent: on or off, and its level on the dial (1-10)
@@ -710,18 +711,29 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.screen.blit(box, (x, y))
         self.screen.blit(surf, (x + 12, y + 7))
 
+    def openingName(self) -> str:
+        """The opening the game on the board has followed ('' if none),
+        looked up once per position."""
+        at = (id(self.new), len(self.new.moveLog))
+        if self.openingAt != at:
+            self.openingAt = at
+            self.opening = ai.opening_name(self.new) if at[1] else ''
+        return self.opening
+
     def updateCaption(self):
-        """Show the latest moves in the window title."""
+        """Show the opening's name and the latest moves in the window title."""
         if self.browsing:
             text = "Chess  |  Saved Games"
         elif self.m:
             text = "Chess"
         elif self.reviewing:
-            text = "Chess  |  Game Review"
+            opening = self.openingName()
+            text = "Chess  |  Game Review" + (f"  |  {opening}" if opening else "")
         else:
             moves = self.new.moveText().split(' ')
             recent = ' '.join(moves[-9:])  # last few moves fit in the title bar
-            text = f"Chess  |  {recent}" if recent else "Chess"
+            opening = self.openingName()
+            text = "Chess" + (f"  |  {opening}" if opening else "") + (f"  |  {recent}" if recent else "")
         if text != self.caption:
             display.set_caption(text)
             self.caption = text

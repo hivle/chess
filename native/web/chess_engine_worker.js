@@ -2,7 +2,7 @@
 // build_web.py -> chess_engine.js / chess_engine.wasm) off the page's main
 // thread, so the game keeps drawing while the AI thinks.
 //
-// Messages in:  {id, moves: [[from, to, 'q'], ...], fen, limits: {max_depth, time_ms, tie_margin, seed, max_nodes}}
+// Messages in:  {id, moves: [[from, to, 'q'], ...], fen, limits: {max_depth, time_ms, tie_margin, seed, max_nodes, use_book}}
 //   moves is the game so far from the normal starting position (so the engine
 //   knows the earlier positions and sees repetition draws); fen is the current
 //   position, used to check the replay and on its own if there are no moves.

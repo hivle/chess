@@ -1,0 +1,159 @@
+# The engine's opening book: common openings, written by hand.
+#
+# One line each:   Name: moves in standard notation
+# The engine may play any move that follows one of these lines from the
+# position on the board (however that position was reached), choosing among
+# them at random. A game is named after the last line it has followed to the end.
+#
+# After changing this file run:  python make_book.py
+# It checks every move is legal and rewrites native/book_data.h.
+
+# --- 1. e4 e5 ---
+King's Pawn Opening: 1. e4
+King's Pawn Game: 1. e4 e5
+King's Knight Opening: 1. e4 e5 2. Nf3 Nc6
+Ruy Lopez: 1. e4 e5 2. Nf3 Nc6 3. Bb5
+Ruy Lopez, Morphy Defence: 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O
+Ruy Lopez, Closed: 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 9. h3
+Ruy Lopez, Open: 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Nxe4 6. d4 b5 7. Bb3 d5 8. dxe5 Be6
+Ruy Lopez, Berlin Defence: 1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 4. O-O Nxe4 5. d4 Nd6 6. Bxc6 dxc6 7. dxe5 Nf5
+Ruy Lopez, Exchange Variation: 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O f6 6. d4
+Italian Game: 1. e4 e5 2. Nf3 Nc6 3. Bc4
+Italian Game, Giuoco Piano: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d3 d6 6. O-O O-O
+Italian Game, Classical: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Bd2 Bxd2+ 8. Nbxd2 d5
+Evans Gambit: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. b4
+Evans Gambit Accepted: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. b4 Bxb4 5. c3 Ba5 6. d4
+Two Knights Defence: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6
+Two Knights Defence, Modern: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 Be7 5. O-O O-O
+Two Knights Defence, Knight Attack: 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Na5 6. Bb5+ c6 7. dxc6 bxc6
+Scotch Game: 1. e4 e5 2. Nf3 Nc6 3. d4
+Scotch Game, Mieses Variation: 1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Nf6 5. Nxc6 bxc6 6. e5 Qe7 7. Qe2 Nd5
+Scotch Game, Classical: 1. e4 e5 2. Nf3 Nc6 3. d4 exd4 4. Nxd4 Bc5 5. Be3 Qf6 6. c3 Nge7
+Four Knights Game: 1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6
+Four Knights Game, Spanish Variation: 1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Bb5 Bb4 5. O-O O-O 6. d3 d6
+Four Knights Game, Scotch Variation: 1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. d4 exd4 5. Nxd4 Bb4 6. Nxc6 bxc6 7. Bd3 d5
+Petrov's Defence: 1. e4 e5 2. Nf3 Nf6
+Petrov's Defence, Classical: 1. e4 e5 2. Nf3 Nf6 3. Nxe5 d6 4. Nf3 Nxe4 5. d4 d5 6. Bd3 Be7 7. O-O O-O
+Philidor Defence: 1. e4 e5 2. Nf3 d6
+Philidor Defence, Exchange: 1. e4 e5 2. Nf3 d6 3. d4 exd4 4. Nxd4 Nf6 5. Nc3 Be7
+Vienna Game: 1. e4 e5 2. Nc3
+Vienna Game, Bishop Variation: 1. e4 e5 2. Nc3 Nf6 3. Bc4 Nc6 4. d3 Bb4
+Vienna Gambit: 1. e4 e5 2. Nc3 Nf6 3. f4 d5 4. fxe5 Nxe4 5. Nf3 Be7
+King's Gambit: 1. e4 e5 2. f4
+King's Gambit Accepted: 1. e4 e5 2. f4 exf4 3. Nf3 g5 4. h4 g4 5. Ne5 Nf6
+King's Gambit Declined: 1. e4 e5 2. f4 Bc5 3. Nf3 d6 4. Nc3 Nf6 5. Bc4 Nc6
+Bishop's Opening: 1. e4 e5 2. Bc4
+Bishop's Opening, Berlin Defence: 1. e4 e5 2. Bc4 Nf6 3. d3 c6 4. Nf3 d5 5. Bb3 Bd6
+Centre Game: 1. e4 e5 2. d4
+Centre Game, Paulsen Attack: 1. e4 e5 2. d4 exd4 3. Qxd4 Nc6 4. Qe3 Nf6
+
+# --- Sicilian ---
+Sicilian Defence: 1. e4 c5
+Sicilian Defence, Open: 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3
+Sicilian Defence, Najdorf: 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 e5 7. Nb3 Be6
+Sicilian Defence, Najdorf, Main Line: 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Bg5 e6 7. f4 Be7 8. Qf3 Qc7
+Sicilian Defence, Dragon: 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 g6 6. Be3 Bg7 7. f3 O-O 8. Qd2 Nc6
+Sicilian Defence, Classical: 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 Nc6 6. Bg5 e6 7. Qd2 Be7 8. O-O-O O-O
+Sicilian Defence, Scheveningen: 1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 e6 6. Be2 Be7 7. O-O O-O
+Sicilian Defence, Sveshnikov: 1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 e5 6. Ndb5 d6 7. Bg5 a6 8. Na3 b5
+Sicilian Defence, Accelerated Dragon: 1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 g6 5. Nc3 Bg7 6. Be3 Nf6 7. Bc4 O-O
+Sicilian Defence, Taimanov: 1. e4 c5 2. Nf3 e6 3. d4 cxd4 4. Nxd4 Nc6 5. Nc3 Qc7 6. Be3 a6
+Sicilian Defence, Kan: 1. e4 c5 2. Nf3 e6 3. d4 cxd4 4. Nxd4 a6 5. Bd3 Nf6 6. O-O Qc7
+Sicilian Defence, Alapin: 1. e4 c5 2. c3 Nf6 3. e5 Nd5 4. d4 cxd4 5. Nf3 Nc6 6. cxd4 d6
+Sicilian Defence, Closed: 1. e4 c5 2. Nc3 Nc6 3. g3 g6 4. Bg2 Bg7 5. d3 d6
+Sicilian Defence, Rossolimo: 1. e4 c5 2. Nf3 Nc6 3. Bb5 g6 4. O-O Bg7 5. Re1 e5
+Sicilian Defence, Moscow Variation: 1. e4 c5 2. Nf3 d6 3. Bb5+ Bd7 4. Bxd7+ Qxd7 5. O-O Nc6
+Smith-Morra Gambit: 1. e4 c5 2. d4 cxd4 3. c3
+Smith-Morra Gambit Accepted: 1. e4 c5 2. d4 cxd4 3. c3 dxc3 4. Nxc3 Nc6 5. Nf3 d6 6. Bc4 e6
+
+# --- Other replies to 1. e4 ---
+French Defence: 1. e4 e6 2. d4 d5
+French Defence, Winawer: 1. e4 e6 2. d4 d5 3. Nc3 Bb4 4. e5 c5 5. a3 Bxc3+ 6. bxc3 Ne7
+French Defence, Classical: 1. e4 e6 2. d4 d5 3. Nc3 Nf6 4. Bg5 Be7 5. e5 Nfd7 6. Bxe7 Qxe7 7. f4 O-O
+French Defence, Tarrasch: 1. e4 e6 2. d4 d5 3. Nd2 Nf6 4. e5 Nfd7 5. Bd3 c5 6. c3 Nc6 7. Ne2
+French Defence, Advance: 1. e4 e6 2. d4 d5 3. e5 c5 4. c3 Nc6 5. Nf3 Qb6 6. a3
+French Defence, Exchange: 1. e4 e6 2. d4 d5 3. exd5 exd5 4. Nf3 Nf6 5. Bd3 Bd6 6. O-O O-O
+French Defence, Rubinstein: 1. e4 e6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Nd7 5. Nf3 Ngf6
+Caro-Kann Defence: 1. e4 c6 2. d4 d5
+Caro-Kann Defence, Classical: 1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Bf5 5. Ng3 Bg6 6. h4 h6 7. Nf3 Nd7
+Caro-Kann Defence, Advance: 1. e4 c6 2. d4 d5 3. e5 Bf5 4. Nf3 e6 5. Be2 c5 6. Be3
+Caro-Kann Defence, Exchange: 1. e4 c6 2. d4 d5 3. exd5 cxd5 4. Bd3 Nc6 5. c3 Nf6 6. Bf4
+Caro-Kann Defence, Panov Attack: 1. e4 c6 2. d4 d5 3. exd5 cxd5 4. c4 Nf6 5. Nc3 e6 6. Nf3 Be7
+Scandinavian Defence: 1. e4 d5
+Scandinavian Defence, Main Line: 1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. d4 Nf6 5. Nf3 c6 6. Bc4 Bf5
+Scandinavian Defence, Modern: 1. e4 d5 2. exd5 Nf6 3. d4 Nxd5 4. Nf3 g6 5. c4 Nb6
+Pirc Defence: 1. e4 d6
+Pirc Defence, Classical: 1. e4 d6 2. d4 Nf6 3. Nc3 g6 4. Nf3 Bg7 5. Be2 O-O 6. O-O c6
+Pirc Defence, Austrian Attack: 1. e4 d6 2. d4 Nf6 3. Nc3 g6 4. f4 Bg7 5. Nf3 O-O 6. Bd3
+Modern Defence: 1. e4 g6
+Modern Defence, Standard Line: 1. e4 g6 2. d4 Bg7 3. Nc3 d6 4. Be3 a6
+Alekhine's Defence: 1. e4 Nf6
+Alekhine's Defence, Modern: 1. e4 Nf6 2. e5 Nd5 3. d4 d6 4. Nf3 Bg4 5. Be2 e6 6. O-O Be7
+
+# --- 1. d4 d5 ---
+Queen's Pawn Opening: 1. d4
+Queen's Pawn Game: 1. d4 d5
+Queen's Gambit: 1. d4 d5 2. c4
+Queen's Gambit Declined: 1. d4 d5 2. c4 e6
+Queen's Gambit Declined, Tartakower: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 h6 7. Bh4 b6
+Queen's Gambit Declined, Orthodox: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 Nbd7 7. Rc1 c6
+Queen's Gambit Declined, Exchange: 1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. cxd5 exd5 5. Bg5 c6 6. e3 Be7 7. Bd3 O-O
+Queen's Gambit Accepted: 1. d4 d5 2. c4 dxc4
+Queen's Gambit Accepted, Main Line: 1. d4 d5 2. c4 dxc4 3. Nf3 Nf6 4. e3 e6 5. Bxc4 c5 6. O-O a6
+Slav Defence: 1. d4 d5 2. c4 c6
+Slav Defence, Main Line: 1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 dxc4 5. a4 Bf5 6. e3 e6 7. Bxc4 Bb4
+Semi-Slav Defence: 1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 e6
+Semi-Slav Defence, Meran: 1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 e6 5. e3 Nbd7 6. Bd3 dxc4 7. Bxc4 b5
+Semi-Slav Defence, Botvinnik System: 1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 e6 5. Bg5 h6 6. Bh4 dxc4
+Tarrasch Defence: 1. d4 d5 2. c4 e6 3. Nc3 c5
+Tarrasch Defence, Main Line: 1. d4 d5 2. c4 e6 3. Nc3 c5 4. cxd5 exd5 5. Nf3 Nc6 6. g3 Nf6 7. Bg2 Be7
+London System: 1. d4 d5 2. Bf4
+London System, Main Line: 1. d4 d5 2. Bf4 Nf6 3. e3 c5 4. c3 Nc6 5. Nd2 e6 6. Ngf3 Bd6
+London System, with Nf3: 1. d4 d5 2. Nf3 Nf6 3. Bf4 e6 4. e3 Bd6 5. Bg3 O-O
+Colle System: 1. d4 d5 2. Nf3 Nf6 3. e3 e6 4. Bd3 c5 5. c3 Nc6 6. Nbd2 Bd6 7. O-O O-O
+
+# --- 1. d4 Nf6 ---
+Indian Defence: 1. d4 Nf6
+Indian Defence, with c4: 1. d4 Nf6 2. c4
+King's Indian Defence: 1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6
+King's Indian Defence, Classical: 1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. O-O Nc6 8. d5 Ne7
+King's Indian Defence, Saemisch: 1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. f3 O-O 6. Be3 e5 7. d5
+King's Indian Defence, Fianchetto: 1. d4 Nf6 2. c4 g6 3. Nf3 Bg7 4. g3 O-O 5. Bg2 d6 6. O-O Nbd7
+Gruenfeld Defence: 1. d4 Nf6 2. c4 g6 3. Nc3 d5
+Gruenfeld Defence, Exchange: 1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 5. e4 Nxc3 6. bxc3 Bg7 7. Nf3 c5
+Gruenfeld Defence, Russian System: 1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. Nf3 Bg7 5. Qb3 dxc4 6. Qxc4 O-O 7. e4
+Nimzo-Indian Defence: 1. d4 Nf6 2. c4 e6 3. Nc3 Bb4
+Nimzo-Indian Defence, Rubinstein: 1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 O-O 5. Bd3 d5 6. Nf3 c5 7. O-O Nc6
+Nimzo-Indian Defence, Classical: 1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. Qc2 O-O 5. a3 Bxc3+ 6. Qxc3 b6 7. Bg5 Bb7
+Queen's Indian Defence: 1. d4 Nf6 2. c4 e6 3. Nf3 b6
+Queen's Indian Defence, Fianchetto: 1. d4 Nf6 2. c4 e6 3. Nf3 b6 4. g3 Bb7 5. Bg2 Be7 6. O-O O-O 7. Nc3 Ne4
+Bogo-Indian Defence: 1. d4 Nf6 2. c4 e6 3. Nf3 Bb4+
+Bogo-Indian Defence, Nimzowitsch Variation: 1. d4 Nf6 2. c4 e6 3. Nf3 Bb4+ 4. Bd2 Qe7 5. g3 Nc6
+Catalan Opening: 1. d4 Nf6 2. c4 e6 3. g3
+Catalan Opening, Open: 1. d4 Nf6 2. c4 e6 3. g3 d5 4. Bg2 Be7 5. Nf3 O-O 6. O-O dxc4 7. Qc2 a6
+Benoni Defence: 1. d4 Nf6 2. c4 c5
+Modern Benoni: 1. d4 Nf6 2. c4 c5 3. d5 e6 4. Nc3 exd5 5. cxd5 d6 6. e4 g6 7. Nf3 Bg7
+Benko Gambit: 1. d4 Nf6 2. c4 c5 3. d5 b5
+Benko Gambit Accepted: 1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6 5. bxa6 g6 6. Nc3 Bxa6
+Trompowsky Attack: 1. d4 Nf6 2. Bg5
+Trompowsky Attack, Main Line: 1. d4 Nf6 2. Bg5 Ne4 3. Bf4 c5 4. f3 Qa5+ 5. c3 Nf6
+Dutch Defence: 1. d4 f5
+Dutch Defence, Classical: 1. d4 f5 2. g3 Nf6 3. Bg2 e6 4. Nf3 Be7 5. O-O O-O 6. c4 d6
+Dutch Defence, Leningrad: 1. d4 f5 2. g3 Nf6 3. Bg2 g6 4. Nf3 Bg7 5. O-O O-O 6. c4 d6
+
+# --- Other first moves ---
+English Opening: 1. c4
+English Opening, Reversed Sicilian: 1. c4 e5 2. Nc3 Nf6 3. Nf3 Nc6 4. g3 d5 5. cxd5 Nxd5 6. Bg2 Nb6
+English Opening, Symmetrical: 1. c4 c5 2. Nc3 Nc6 3. g3 g6 4. Bg2 Bg7 5. Nf3 Nf6 6. O-O O-O
+English Opening, Anglo-Indian: 1. c4 Nf6 2. Nc3 e6 3. e4 d5 4. e5 d4
+Reti Opening: 1. Nf3 d5
+Reti Opening, Main Line: 1. Nf3 d5 2. c4 e6 3. g3 Nf6 4. Bg2 Be7 5. O-O O-O 6. b3
+King's Indian Attack: 1. Nf3 d5 2. g3 Nf6 3. Bg2 e6 4. O-O Be7 5. d3 O-O 6. Nbd2 c5 7. e4
+Zukertort Opening: 1. Nf3
+Zukertort Opening, into the King's Indian: 1. Nf3 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. d4 O-O
+Bird's Opening: 1. f4
+Bird's Opening, Main Line: 1. f4 d5 2. Nf3 Nf6 3. e3 g6 4. Be2 Bg7 5. O-O O-O 6. d3 c5
+Larsen's Opening: 1. b3
+Larsen's Opening, Modern Variation: 1. b3 e5 2. Bb2 Nc6 3. e3 d5 4. Bb5 Bd6
+King's Fianchetto Opening: 1. g3
+King's Fianchetto Opening, Main Line: 1. g3 d5 2. Bg2 Nf6 3. Nf3 c6 4. O-O Bg4

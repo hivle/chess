@@ -165,9 +165,16 @@ aside {
 
 .status {
   margin: 0;
-  min-height: 2.8em;
   font-weight: 700;
   font-size: 1.05rem;
+}
+
+/* The opening's name, under the status line */
+.opening {
+  margin: -8px 0 0;
+  min-height: 1.4em;
+  color: var(--accent);
+  font-size: 0.95rem;
 }
 
 .row {
