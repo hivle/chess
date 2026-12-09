@@ -534,6 +534,15 @@ int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, in
         }
     }
 
+    bool zeroWindow = beta - alpha == 1;  // just proving a bound, not looking for the best line
+    int staticEval = inCheck ? 0 : sideSign(b) * evaluate(b);
+
+    // Near the leaves, a position that is already far above what the opponent
+    // would allow isn't going to drop below it in a move or two: stop here.
+    if (zeroWindow && !inCheck && depth <= 3 && beta < MATE_BOUND && beta > -MATE_BOUND &&
+        staticEval - 120 * depth >= beta)
+        return staticEval;
+
     // Null move: if we could pass and still be too good for the opponent, a real
     // move will be too. Not when in check, and not with only pawns left (zugzwang).
     if (allowNull && !inCheck && depth >= 3 && beta < MATE_BOUND && beta > -MATE_BOUND) {
@@ -545,7 +554,7 @@ int Searcher::alphaBeta(Position& p, std::uint64_t key, int depth, int alpha, in
                 hasPiece = k != 'P' && k != 'K';
             }
         }
-        if (hasPiece && sideSign(b) * evaluate(b) >= beta) {
+        if (hasPiece && staticEval >= beta) {
             // The engine has no "pass", so set the same position up with the other side to move
             std::string fen = b.toFEN();
             std::size_t s1 = fen.find(' '), s2 = fen.find(' ', s1 + 1), s3 = fen.find(' ', s2 + 1),

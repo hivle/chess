@@ -1479,7 +1479,45 @@ async def main_async():
         pygame.quit()
 
 
+def selftest() -> int:
+    """`Chess --selftest`: check, without opening a window, that this build
+    finds its files and its C++ engine. Used by the build workflow on the
+    finished apps. Returns the exit code; details go to selftest.txt."""
+    import game
+    lines, ok = [], True
+
+    def check(name, passed, detail=''):
+        nonlocal ok
+        ok = ok and bool(passed)
+        lines.append(f"{'ok  ' if passed else 'FAIL'} {name} {detail}".rstrip())
+
+    check("sprite sheet", os.path.isfile(os.path.join(HERE, 'style', 'pixle', 'spritesheet.png')))
+    check("font", os.path.isfile(os.path.join(HERE, 'Fonts', 'ka1.ttf')))
+    native = game.engine_native
+    check("C++ engine loaded", game.backend() == 'native',
+          '' if game.backend() == 'native' else f"({native.load_error() if native else 'no ctypes'})")
+    if game.backend() == 'native':
+        check("engine library is inside the app", not getattr(sys, 'frozen', False)
+              or native.library_path().startswith(getattr(sys, '_MEIPASS', '?')), native.library_path())
+        check("perft(3) = 8902", native.Game().perft(3) == 8902)
+        board = Board()
+        board.move('e2', 'e4')
+        move = best_move(board, 2)
+        check("AI answers 1. e4", move is not None and board.move(move[0], move[1]), board.moveText())
+    text = '\n'.join(lines + ["SELFTEST " + ("PASSED" if ok else "FAILED")])
+    if sys.stdout:  # a windowed app on Windows has no console to print to
+        print(text)
+    try:
+        with open(os.path.join(SAVE_DIR if os.access(SAVE_DIR, os.W_OK) else os.getcwd(), 'selftest.txt'), 'w') as f:
+            f.write(text + '\n')
+    except OSError:
+        pass
+    return 0 if ok else 1
+
+
 def main():
+    if '--selftest' in sys.argv:
+        sys.exit(selftest())
     asyncio.run(main_async())
 
 
