@@ -15,9 +15,11 @@ globalThis.location = { href: 'file://' + path.resolve(site) + '/' + loader };
 const source = fs.readFileSync(path.join(site, loader), 'utf8');
 const createChessEngine = new Function(source + '; return createChessEngine;')();
 
-createChessEngine({
-  wasmBinary: fs.readFileSync(path.join(site, loader.replace(/\.js$/, '.wasm'))),
-}).then((engine) => {
+// The loader fetches its .wasm file like a browser would: answer from the folder
+const wasm = fs.readFileSync(path.join(site, loader.replace(/\.js$/, '.wasm')));
+globalThis.fetch = async () => new Response(wasm, { headers: { 'Content-Type': 'application/wasm' } });
+
+createChessEngine({ wasmBinary: wasm }).then((engine) => {
   const check = (name, ok, detail) => {
     console.log((ok ? 'ok   ' : 'FAIL ') + name + (detail ? ' ' + detail : ''));
     if (!ok) process.exitCode = 1;
