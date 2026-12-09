@@ -55,6 +55,7 @@ The app appears in `dist/`. PyInstaller builds for the system it runs on, so bui
 The AI plays a demo game against itself in the background. The game modes are in the lower right; the two settings in the lower left:
 - **Play as White / Black** — click to switch sides. As Black, the AI plays White and moves first.
 - **Clock: off / 5 min / 10 min** — click to change the time per side.
+- **Flip board: off / on** — in a 2 Player game, turn the board after every move so whoever is to move sits at the bottom. Press **F** during a game to switch it.
 - **2 Player**, **AI Easy / Medium / Hard** — start a game.
 - **Saved Games** — your saved games (see below).
 

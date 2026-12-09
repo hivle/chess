@@ -16,7 +16,7 @@ from pygame import display, draw, event, font, image, mouse, time, transform, Re
 from pygame.locals import (
     QUIT, KEYDOWN, MOUSEBUTTONDOWN, MOUSEWHEEL, VIDEORESIZE, RESIZABLE, SRCALPHA,
     K_LEFT, K_RIGHT, K_UP, K_DOWN, K_HOME, K_END, K_SPACE, K_RETURN, K_KP_ENTER,
-    K_ESCAPE, K_DELETE, K_q, K_r, K_d, K_s, K_l,
+    K_ESCAPE, K_DELETE, K_q, K_r, K_d, K_s, K_l, K_f,
 )
 
 # Where the images/font are: next to this file normally, or - inside a
@@ -162,6 +162,7 @@ class play:
         self.aiToken = 0
         self.aiStartedToken = None
         self.aiResults = {}
+        self.searchMs = 0  # browser: AI thinking time already charged to its clock
         self.caption = None
 
         # Game review: the moves under review, their grades (filled in by a
@@ -261,9 +262,10 @@ class play:
         return (col, row) if 0 <= col < 8 and 0 <= row < 8 else None
 
     def _viewSide(self, side: bool) -> bool:
-        """Return the effective view side accounting for flip mode."""
-        if self.flip:
-            return self.whiteTurn if side else not self.whiteTurn
+        """Which colour is at the bottom of the board. With Flip board on, in a
+        two-player game, it's whoever is to move (not during a review)."""
+        if self.flip and self.ai_depth == 0 and not self.reviewing:
+            return self.whiteTurn
         return side
 
     def _squarePixel(self, sq, vs):
@@ -318,8 +320,16 @@ class play:
                                  args=(self.new.copy(), list(self.new.positions), self.aiToken),
                                  daemon=True).start()
         elif not THREADS:
+            # The whole search happens inside this frame. Charge it to the AI's
+            # clock now, while it's still the AI's turn; otherwise the next
+            # frame's long dt would come off the player's clock instead.
+            started = time.get_ticks()
             self._aiWorker(self.new.copy(), list(self.new.positions), self.aiToken)
-            self.updateAI(side)  # play it right away
+            spent = time.get_ticks() - started
+            self.tickClock(spent)
+            self.searchMs += spent
+            if not self.gameEnded:  # the AI may just have run out of time
+                self.updateAI(side)  # play it right away
 
     def cancelAI(self):
         self.aiToken += 1
@@ -785,7 +795,8 @@ class play:
         # Settings, lower left: small switches you click to change
         clock = CLOCK_CHOICES[self.clockSetting]
         settings = [("Play as White" if self.side else "Play as Black", 'side'),
-                    (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock')]
+                    (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock'),
+                    ("Flip board: on" if self.flip else "Flip board: off", 'flip')]
         y = self.height - margin
         for label, action in reversed(settings):
             text = self._renderText(label, (245, 235, 220))
@@ -803,6 +814,8 @@ class play:
                 self.click = False
                 if action == 'side':
                     self.side = not self.side
+                elif action == 'flip':
+                    self.flip = not self.flip
                 else:
                     self.clockSetting = (self.clockSetting + 1) % len(CLOCK_CHOICES)
             y = rect.y - pad // 2
@@ -1400,6 +1413,9 @@ class play:
                     self.save()
                 elif e.key == K_l:
                     self.load()
+                elif e.key == K_f and self.ai_depth == 0:
+                    self.flip = not self.flip
+                    self.toast("Flip board: on" if self.flip else "Flip board: off", 1500)
 
     def frame(self, dt_ms: int = 16):
         """One frame: handle input, run the game, draw everything."""
@@ -1407,6 +1423,8 @@ class play:
         self.click = pressed and not self.mbhold  # only a new press counts
         self.mbhold = pressed
         self.handleEvents()
+        # Time the AI spent thinking inside the last frame is already on its clock
+        dt_ms, self.searchMs = max(0, dt_ms - self.searchMs), 0
         side = self.side
         if self.browsing:
             self.drawSaves()

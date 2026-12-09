@@ -37,7 +37,7 @@ def click(g, x, y):
 
 
 def click_square(g, sq):
-    x, y = g._squarePixel(sq, g.side)
+    x, y = g._squarePixel(sq, g._viewSide(g.side))
     click(g, x + g.square // 2, y + g.square // 2)
 
 
@@ -420,3 +420,52 @@ def test_web_has_no_quit_or_exit(web):
 def test_web_main_loop_is_async():
     import inspect
     assert inspect.iscoroutinefunction(play.main_async)
+
+
+# ── Flip board (two players) and the AI's clock in the browser ────────
+
+def test_flip_board_follows_the_side_to_move(g):
+    g.flip = True
+    assert g._viewSide(g.side) is True       # White to move: White at the bottom
+    click_square(g, 'e2'); click_square(g, 'e4')
+    assert g.new.moveText() == '1. e4'
+    assert g._viewSide(g.side) is False      # now Black is at the bottom
+    click_square(g, 'e7'); click_square(g, 'e5')  # clicks land on the flipped board
+    assert g.new.moveText() == '1. e4 e5'
+
+
+def test_flip_is_ignored_against_the_ai_and_in_review(g):
+    g.flip = True
+    g.ai_depth = 2
+    g.new.move('e2', 'e4')
+    assert g._viewSide(True) is True
+    g.ai_depth = 0
+    g.reviewCurrent()
+    assert g._viewSide(True) is True
+
+
+def test_flip_setting_in_menu_and_f_key(g):
+    g.goToMenu(); frames(g)
+    click(g, *g.menuButtons['Flip board: off'].center)
+    assert g.flip
+    g.m = False
+    from pygame import event, KEYDOWN, K_f
+    event.post(event.Event(KEYDOWN, key=K_f)); frames(g)
+    assert not g.flip
+
+
+def test_web_ai_thinking_time_goes_on_the_ai_clock(web, monkeypatch):
+    import time as pytime
+    real = play.best_move
+    def slow(*a, **k):
+        pytime.sleep(0.4)
+        return real(*a, **k)
+    monkeypatch.setattr(play, 'best_move', slow)
+    web.clockSetting = 1; web.ai_depth = 1; web.newGame()
+    web.new.move('e2', 'e4')
+    frames(web)                # shows "AI thinking..."
+    frames(web)                # the AI thinks (0.4 s) and moves inside this frame
+    assert web.whiteTurn
+    frames(web, 1, 420)        # next frame's dt includes the search
+    assert web.timeLeft[False] < 299.7       # the AI paid for its thinking
+    assert web.timeLeft[True] > 299.9        # the player didn't
