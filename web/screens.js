@@ -146,7 +146,7 @@ Object.assign(App.prototype, {
     this.levelDial(margin, y);
   },
 
-  // The AI difficulty dial: a knob with ten marks, 1 (bottom left) round to 10
+  // The AI difficulty dial: a knob with a mark per level, 1 (bottom left) round to the last
   // (bottom right). Click or drag around it to turn it; the mouse wheel and
   // the left/right arrow keys turn it a step.
   levelDial(left, bottom) {
@@ -191,8 +191,9 @@ Object.assign(App.prototype, {
     this.paint.circle(dark, cx, cy, Math.max(3, fl(r / 8)));
 
     const tx = rect.right + 6;
-    this.shadowText(this.small, 'AI level', [225, 205, 175], tx, cy - this.medium.getHeight());
-    this.shadowText(this.medium, `${this.aiLevel} ${levelName(this.aiLevel)}`, pale, tx, cy);
+    // The level, and the rating it plays at
+    this.shadowText(this.small, `AI level ${this.aiLevel}`, [225, 205, 175], tx, cy - this.medium.getHeight());
+    this.shadowText(this.medium, `${levelElo(this.aiLevel)} Elo`, pale, tx, cy);
   },
 
   // ══ Saved games ═══════════════════════════════════════════════════════

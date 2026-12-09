@@ -11,18 +11,19 @@ const { fl, makeCanvas, Painter, PixelFont, scaledTile, Sounds, soundForMove } =
 const { Game } = ChessModel;
 
 const CONFIG = window.CHESS_CONFIG || {};
-const LEVELS = CONFIG.levels || { 4: { name: 'Medium', tier: 2, limits: { max_depth: 3, tie_margin: 15 } } };
+const LEVELS = CONFIG.levels || { 3: { name: 'Improver', elo: 1400, tier: 2, limits: { max_nodes: 1500, tie_margin: 10 } } };
 const MIN_LEVEL = 1, MAX_LEVEL = Math.max(...Object.keys(LEVELS).map(Number));
-const DEFAULT_LEVEL = CONFIG.defaultLevel || 4;
-const LEVEL_FOR_DEPTH = CONFIG.levelForDepth || { 1: 2, 2: 5, 3: 8 };
+const DEFAULT_LEVEL = CONFIG.defaultLevel || 3;
+const LEVEL_FOR_DEPTH = CONFIG.levelForDepth || { 1: 2, 2: 4, 3: 6 };
 const CLOCK_CHOICES = [null, 5 * 60, 10 * 60];   // seconds per side; null = no clock
 
 const WHITE = [230, 196, 146], BLACK = [84, 54, 36];
 const BAR_COLOUR = [52, 34, 22], BAR_TEXT = [240, 225, 200], BAR_DIM = [150, 125, 100];
 const PROMO_CHOICES = ['Q', 'N', 'R', 'B'];
+const AI_MIN_MS = 350;   // the AI's move is shown no sooner than this after yours
 const SPRITE_COLUMN = { P: 0, R: 1, N: 2, B: 3, Q: 4, K: 5 };
 
-const levelName = (level) => LEVELS[Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, level))].name;
+const levelElo = (level) => LEVELS[Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, level))].elo;
 const levelLimits = (level) => Object.assign({}, LEVELS[Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, level))].limits);
 const randomSeed = () => Math.floor(Math.random() * 4294967296);
 
@@ -93,6 +94,7 @@ class App {
     // the token so an answer for an old position is ignored
     this.aiToken = 0;
     this.aiStartedToken = null;
+    this.aiStartedAt = 0;
     this.aiResults = new Map();
     this.caption = null;
 
@@ -276,12 +278,15 @@ class App {
   updateAI(side) {
     if (this.aiDepth === 0 || this.whiteTurn === side) return;
     if (this.aiResults.has(this.aiToken)) {
+      // the lower levels answer in milliseconds: don't move before the eye can follow
+      if (this.now() - this.aiStartedAt < AI_MIN_MS) return;
       const move = this.aiResults.get(this.aiToken);
       this.aiResults.clear();   // drop stale results from cancelled searches
       if (move) this.new.move(move.start, move.end, move.promotion);
       this.aiToken++;
     } else if (this.aiStartedToken !== this.aiToken) {
       const token = this.aiStartedToken = this.aiToken;
+      this.aiStartedAt = this.now();
       const limits = Object.assign({ seed: randomSeed() }, levelLimits(this.aiLevel));
       this.engine.search(this.new.engineMoves(), this.new.fen(), limits).then((answer) => {
         this.aiResults.set(token, answer.ok && answer.from >= 0

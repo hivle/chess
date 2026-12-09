@@ -4,7 +4,9 @@ Each file is a normal PGN that other chess programs can open. A few extra
 headers let this game resume exactly where it left off:
   Time          when it was saved (standard PGN tag)
   Mode          "2 Player", "AI Easy", "AI Medium" or "AI Hard"
-  AILevel       the AI's difficulty on the dial, 1-10 (games against the AI)
+  AILevel       the AI's difficulty on the dial (games against the AI)
+  AILevels      how many levels the dial had when the game was saved (6;
+                a save without it is from the ten-level dial)
   Player        the colour the human played against the AI ("White"/"Black")
   TimeControl   seconds per side, or "-" for no clock (standard PGN tag)
   WhiteClock / BlackClock   seconds left on each clock
@@ -40,7 +42,11 @@ class SaveInfo:
     def level(self) -> int | None:
         """The AI's dial level (1-10), or None if the save doesn't say."""
         try:
-            return int(self.headers["AILevel"])
+            level = int(self.headers["AILevel"])
+            if "AILevels" not in self.headers:   # saved with the old ten-level dial
+                import ai
+                level = ai.LEVEL_FROM_TEN.get(level, ai.DEFAULT_LEVEL)
+            return level
         except (KeyError, ValueError):
             return None
 
@@ -141,7 +147,7 @@ def game_pgn(board: Board, result: str | None = None,
     extra = {"Mode": MODES.get(mode, "2 Player"), "Player": "White" if playerWhite else "Black",
              "TimeControl": str(timeControl) if timeControl else "-"}
     if mode and level:
-        extra["AILevel"] = str(level)
+        extra["AILevel"], extra["AILevels"] = str(level), "6"
     if clocks and clocks[0] is not None:
         extra["WhiteClock"], extra["BlackClock"] = f"{clocks[0]:.1f}", f"{clocks[1]:.1f}"
     return board.toPGN(result, white, black, extra)

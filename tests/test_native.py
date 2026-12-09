@@ -276,24 +276,43 @@ def test_best_move_knows_the_game_history():
 
 
 def test_levels_are_ordered():
-    easy, medium, hard = (ai.level_limits(ai.LEVEL_FOR_DEPTH[i]) for i in (1, 2, 3))
-    assert easy['max_depth'] < medium['max_depth'] < hard['max_depth']
-    assert hard.get('time_ms', 0) > 0
-    # The dial: each level searches at least as deep / long as the one before,
-    # and is at most as random
-    assert sorted(ai.LEVELS) == list(range(1, 11))
-    effort = [(lv['limits'].get('time_ms', 0), lv['limits']['max_depth']) for lv in map(ai.LEVELS.get, range(1, 11))]
-    assert effort == sorted(effort)
-    margins = [ai.LEVELS[i]['limits']['tie_margin'] for i in range(1, 11)]
+    # The dial: six levels, each allowed to look at more than the one before
+    # (the last thinks by time), at most as random, and rated higher
+    assert sorted(ai.LEVELS) == [1, 2, 3, 4, 5, 6] and ai.MAX_LEVEL == 6
+    limits = [ai.level_limits(i) for i in range(1, 7)]
+    nodes = [lv.get('max_nodes', 0) for lv in limits[:5]]
+    assert nodes == sorted(nodes) and nodes[0] > 0
+    assert limits[5].get('time_ms', 0) > 0 and 'max_nodes' not in limits[5]
+    margins = [lv['tie_margin'] for lv in limits]
     assert margins == sorted(margins, reverse=True)
-    assert [ai.LEVELS[i]['tier'] for i in range(1, 11)] == [1, 1, 1, 2, 2, 2, 3, 3, 3, 3]
-    assert [ai.level_name(i) for i in (1, 5, 10)] == ['Easy', 'Medium', 'Hard']
+    elos = [ai.level_elo(i) for i in range(1, 7)]
+    assert elos == sorted(elos) and elos[0] == 800 and elos[-1] == 1950
+    assert all(150 <= b - a <= 350 for a, b in zip(elos, elos[1:]))   # evenly spaced, roughly
+    assert [ai.LEVELS[i]['tier'] for i in range(1, 7)] == [1, 1, 2, 2, 3, 3]
+    assert [ai.level_name(i) for i in (1, 6)] == ['Beginner', 'Expert']
+    assert ai.LEVEL_FOR_DEPTH == {1: 2, 2: 4, 3: 6}
+
+
+def test_ten_level_saves_map_onto_the_six_levels():
+    # weaker old levels to the beginner ones, the old timed levels to the top
+    assert set(ai.LEVEL_FROM_TEN) == set(range(1, 11)) and set(ai.LEVEL_FROM_TEN.values()) <= set(ai.LEVELS)
+    mapped = [ai.LEVEL_FROM_TEN[i] for i in range(1, 11)]
+    assert mapped == sorted(mapped) and mapped[0] == 1 and mapped[-1] == 6
+
+
+def test_a_level_looks_at_no_more_positions_than_it_is_allowed():
+    b = Board()
+    b.move('a2', 'a3')   # out of the opening book
+    for level in (1, 3, 5):
+        allowed = ai.level_limits(level)['max_nodes']
+        found = ai.engine_game(b).search(max_nodes=allowed)
+        assert found.found and 0 < found.nodes <= allowed * 1.2 + 200, (level, found.nodes)
 
 
 def test_best_move_at_every_dial_level():
     b = Board()
     b.move('e2', 'e4')
-    for level in (1, 2, 3, 4, 5, 6):       # the timed levels above 6 are the same code path
+    for level in (1, 2, 3, 4, 5):          # (level 6 thinks for a second)
         move = ai.best_move(b, level=level)
         assert b.isLegal(*move), (level, move)
 
@@ -369,11 +388,11 @@ def test_book_moves_are_instant_and_legal():
 
 
 def test_levels_from_three_up_know_openings():
-    assert [bool(ai.LEVELS[i]['limits'].get('use_book')) for i in range(1, 11)] == [False, False] + [True] * 8
+    assert [bool(ai.LEVELS[i]['limits'].get('use_book')) for i in range(1, 7)] == [False, False] + [True] * 4
     # A long main line: the AI follows the book all the way when both sides do
     b = Board()
     for _ in range(8):
-        move = ai.best_move(b, level=8)     # would take 1 second each if it searched
+        move = ai.best_move(b, level=6)     # would take 1 second each if it searched
         b.move(move[0], move[1], promotion=move.promotion)
     assert ai.opening_name(b) != '' and len(b.moveLog) == 8
 

@@ -92,7 +92,8 @@ def build_game(v: str, names: dict):
     config = {'version': v, 'worker': names['chess_engine_worker.js'],
               'font': f'ka1.ttf?v={v}', 'sprites': f'spritesheet.png?v={v}', 'sounds': 'sounds',
               'defaultLevel': ai.DEFAULT_LEVEL, 'levelForDepth': ai.LEVEL_FOR_DEPTH,
-              'levels': {level: {'name': entry['name'], 'tier': entry['tier'], 'limits': entry['limits']}
+              'levelFromTen': ai.LEVEL_FROM_TEN,
+              'levels': {level: {'name': entry['name'], 'elo': entry['elo'], 'tier': entry['tier'], 'limits': entry['limits']}
                          for level, entry in ai.LEVELS.items()}}
     with open(os.path.join(SITE, 'config.js'), 'w') as f:
         f.write('window.CHESS_CONFIG = ' + json.dumps(config) + ';\n')

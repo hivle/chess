@@ -3,8 +3,8 @@
 
     python bench_ai.py speed                 # positions searched per second
     python bench_ai.py speed --ms 250
-    python bench_ai.py match                 # level 8 vs level 5, 10 games
-    python bench_ai.py match --games 20 --a 6 --b 3 --seed 1
+    python bench_ai.py match                 # level 6 vs level 4, 10 games
+    python bench_ai.py match --games 20 --a 5 --b 3 --seed 1
 
 Results are printed; a match also prints every game's moves so it can be
 replayed.
@@ -88,8 +88,8 @@ if __name__ == '__main__':
     parser.add_argument('what', choices=['speed', 'match'])
     parser.add_argument('--ms', type=int, default=1000, help="speed: thinking time per position")
     parser.add_argument('--games', type=int, default=10)
-    parser.add_argument('--a', type=int, default=8, help="match: first level (1-10)")
-    parser.add_argument('--b', type=int, default=5, help="match: second level (1-10)")
+    parser.add_argument('--a', type=int, default=6, help="match: first level (1-6)")
+    parser.add_argument('--b', type=int, default=4, help="match: second level (1-6)")
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--max-plies', type=int, default=240)
     args = parser.parse_args()

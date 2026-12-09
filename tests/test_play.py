@@ -297,8 +297,8 @@ def test_list_shows_details(g):
     g.openSaves()
     frames(g)
     info = g.saves[0]
-    assert info.describe() == 'Player vs Computer (level 8), 2 moves'  # Hard = level 8 on the dial
-    assert info.level == 8
+    assert info.describe() == 'Player vs Computer (level 6), 2 moves'  # Hard = level 6 on the dial
+    assert info.level == 6
     assert info.resultText() == 'In progress'
     assert info.saved.year >= 2024
 
@@ -426,23 +426,23 @@ def test_menu_switches_stay_clear_of_the_buttons(g):
 def test_dial_turns_by_clicking_a_mark(g):
     g.goToMenu(); frames(g)
     assert g.ai_level == play.ai.DEFAULT_LEVEL
-    for level in (9, 1, 6, 10):
+    for level in (5, 1, 6, 2):
         click(g, *g.dialMarks[level])
         assert g.ai_level == level
 
 
 def test_dial_turns_with_wheel_and_arrow_keys(g):
     from pygame import event, KEYDOWN, MOUSEWHEEL, K_LEFT, K_RIGHT
-    g.goToMenu(); g.setLevel(5); frames(g)
+    g.goToMenu(); g.setLevel(3); frames(g)
     event.post(event.Event(KEYDOWN, key=K_RIGHT)); frames(g)
-    assert g.ai_level == 6
-    event.post(event.Event(KEYDOWN, key=K_LEFT)); event.post(event.Event(KEYDOWN, key=K_LEFT)); frames(g)
     assert g.ai_level == 4
+    event.post(event.Event(KEYDOWN, key=K_LEFT)); event.post(event.Event(KEYDOWN, key=K_LEFT)); frames(g)
+    assert g.ai_level == 2
     event.post(event.Event(MOUSEWHEEL, x=0, y=1)); frames(g)
-    assert g.ai_level == 5
-    g.setLevel(10)
+    assert g.ai_level == 3
+    g.setLevel(6)
     event.post(event.Event(KEYDOWN, key=K_RIGHT)); frames(g)
-    assert g.ai_level == 10          # stops at the ends
+    assert g.ai_level == 6           # stops at the ends
     g.setLevel(1)
     event.post(event.Event(MOUSEWHEEL, x=0, y=-1)); frames(g)
     assert g.ai_level == 1
@@ -456,9 +456,9 @@ def test_play_ai_starts_a_game_at_the_dial_level(g, monkeypatch):
         return ('e7', 'e5')
     monkeypatch.setattr(play, 'best_move', fake_best_move)
     g.goToMenu(); frames(g)
-    click(g, *g.dialMarks[7])
+    click(g, *g.dialMarks[5])
     click(g, *g.menuButtons['Play AI'].center)
-    assert not g.m and g.aiOn and g.ai_level == 7 and g.ai_depth == 3   # level 7 counts as Hard
+    assert not g.m and g.aiOn and g.ai_level == 5 and g.ai_depth == 3   # level 5 counts as Hard
     click_square(g, 'e2'); click_square(g, 'e4')
     import time
     for _ in range(100):
@@ -466,7 +466,7 @@ def test_play_ai_starts_a_game_at_the_dial_level(g, monkeypatch):
         if g.whiteTurn:
             break
         time.sleep(0.01)
-    assert seen.get('level') == 7 and g.new.moveText() == '1. e4 e5'
+    assert seen.get('level') == 5 and g.new.moveText() == '1. e4 e5'
 
 
 def test_two_player_button_turns_the_ai_off(g):
@@ -474,25 +474,34 @@ def test_two_player_button_turns_the_ai_off(g):
     g.goToMenu(); frames(g)
     click(g, *g.menuButtons['2 Player'].center)
     assert not g.m and not g.aiOn and g.ai_depth == 0
-    assert g.ai_level == 8           # the dial keeps its setting for next time
+    assert g.ai_level == 6           # the dial keeps its setting for next time
 
 
 def test_old_three_step_setting_maps_onto_the_dial(g):
-    for depth, level in ((1, 2), (2, 5), (3, 8)):
+    for depth, level in ((1, 2), (2, 4), (3, 6)):
         g.ai_depth = depth
         assert g.ai_level == level and g.ai_depth == depth
-    g.setLevel(10)
+    g.setLevel(5)
     g.ai_depth = 3                   # already a Hard level: the dial isn't moved
-    assert g.ai_level == 10
+    assert g.ai_level == 5
 
 
 def test_saved_game_remembers_the_level(g):
     g.ai_depth = 2
-    g.setLevel(6)
+    g.setLevel(5)
     g.newGame()
     g.new.move('e2', 'e4')
     g.save()
     path = g.saveFile
+    g.setLevel(1); g.ai_depth = 0
+    g.load(path)
+    assert g.aiOn and g.ai_level == 5
+    # A game saved when the dial had ten levels has no "AILevels" line: its
+    # level is read on the old scale (8 of 10 was the one-second level)
+    with open(path) as f:
+        text = f.read().replace('[AILevel "5"]', '[AILevel "8"]').replace('[AILevels "6"]\n', '')
+    with open(path, 'w') as f:
+        f.write(text)
     g.setLevel(1); g.ai_depth = 0
     g.load(path)
     assert g.aiOn and g.ai_level == 6

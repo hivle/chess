@@ -9,6 +9,7 @@ your own machine.
     python build_engine.py --uci
     python bench_elo.py --opponent /path/to/stockfish
     python bench_elo.py --opponent /path/to/stockfish --elos 1600 1800 2000 --games 40 --movetime 200
+    python bench_elo.py --opponent /path/to/stockfish --go "nodes 5000" --set TieMargin=20   # a level's settings
 
 Every game starts from a short opening out of the opening book, and each
 opening is played twice, once with each colour. The rating that best explains
@@ -59,9 +60,9 @@ class Engine:
         self.send('isready')
         self.wait_for('readyok')
 
-    def best_move(self, moves: list[str], movetime: int) -> str:
+    def best_move(self, moves: list[str], go: str) -> str:
         self.send('position startpos' + (' moves ' + ' '.join(moves) if moves else ''))
-        self.send(f'go movetime {movetime}')
+        self.send(f'go {go}')
         return self.wait_for('bestmove').split()[1]
 
     def quit(self):
@@ -72,7 +73,7 @@ class Engine:
             self.process.kill()
 
 
-def play_game(mine: Engine, other: Engine, mine_white: bool, opening: list[str], movetime: int, max_plies: int):
+def play_game(mine: Engine, other: Engine, mine_white: bool, opening: list[str], go: dict, max_plies: int):
     """One game. Returns (score for our engine: 1 / 0.5 / 0, how it ended)."""
     board = Board()
     moves = []
@@ -90,7 +91,7 @@ def play_game(mine: Engine, other: Engine, mine_white: bool, opening: list[str],
         if len(moves) >= max_plies:
             return 0.5, "too long"
         engine = mine if white == mine_white else other
-        move = engine.best_move(moves, movetime)
+        move = engine.best_move(moves, go[engine])
         promotion = move[4].upper() if len(move) > 4 else 'Q'
         if not board.move(move[:2], move[2:4], promotion=promotion):
             # An illegal move loses (it would be a bug worth knowing about)
@@ -100,10 +101,14 @@ def play_game(mine: Engine, other: Engine, mine_white: bool, opening: list[str],
 
 def play_pair(args, elo: int, opening: list[str]):
     """The same opening twice, once with each colour, against the opponent at `elo`."""
-    mine = Engine(args.engine)
-    other = Engine(args.opponent, {'Threads': 1, 'Hash': 16, 'UCI_LimitStrength': 'true', 'UCI_Elo': elo})
+    mine = Engine(args.engine, dict(pair.split('=', 1) for pair in args.set))
+    if args.opponent_rating:   # an opponent with fixed settings and a rating already known
+        other = Engine(args.opponent, dict(pair.split('=', 1) for pair in args.opponent_set))
+    else:
+        other = Engine(args.opponent, {'Threads': 1, 'Hash': 16, 'UCI_LimitStrength': 'true', 'UCI_Elo': elo})
+    go = {mine: args.go or f'movetime {args.movetime}', other: args.opponent_go or f'movetime {args.movetime}'}
     try:
-        return [play_game(mine, other, mine_white, opening, args.movetime, args.max_plies)
+        return [play_game(mine, other, mine_white, opening, go, args.max_plies)
                 for mine_white in (True, False)]
     finally:
         mine.quit()
@@ -136,6 +141,14 @@ def main():
     parser.add_argument('--elos', type=int, nargs='+', default=[1400, 1600, 1800, 2000, 2200])
     parser.add_argument('--games', type=int, default=40, help="games against each rating (an even number)")
     parser.add_argument('--movetime', type=int, default=100, help="thinking time per move, milliseconds")
+    parser.add_argument('--go', help='how our engine thinks instead, e.g. "nodes 5000" or "depth 3"')
+    parser.add_argument('--set', action='append', default=[], metavar='NAME=VALUE',
+                        help="a UCI option for our engine, e.g. TieMargin=30 (may be repeated)")
+    parser.add_argument('--opponent-rating', type=int,
+                        help="the opponent's rating, when it is not set through UCI_Elo (e.g. our own engine "
+                             "at a setting measured earlier)")
+    parser.add_argument('--opponent-go', help='how such an opponent thinks, e.g. "nodes 5000"')
+    parser.add_argument('--opponent-set', action='append', default=[], metavar='NAME=VALUE')
     parser.add_argument('--workers', type=int, default=os.cpu_count() or 1, help="games played at once")
     parser.add_argument('--max-plies', type=int, default=300)
     parser.add_argument('--seed', type=int, default=1)
@@ -146,6 +159,8 @@ def main():
     # Openings: the first six half-moves of lines from the opening book
     lines = sorted({tuple(s + e for s, e in moves[:6]) for _, moves in make_book.read_lines() if len(moves) >= 6})
     rng = random.Random(args.seed)
+    if args.opponent_rating:
+        args.elos = [args.opponent_rating]
     print(f"{args.games} games against each of {args.elos}, {args.movetime} ms per move, "
           f"{args.workers} at once, {len(lines)} openings")
     results = {}
@@ -161,7 +176,9 @@ def main():
                   + (f"   {odd}" if odd else ""), flush=True)
     rating, margin = estimate(results)
     total = sum(len(s) for s in results.values())
-    print(f"\nEstimated rating: {rating:.0f} +- {margin:.0f}  (95% margin, {total} games, {args.movetime} ms per move)")
+    how = args.go or f"{args.movetime} ms per move"
+    print(f"\nEstimated rating: {rating:.0f} +- {margin:.0f}  (95% margin, {total} games, {how}"
+          + (f", {' '.join(args.set)}" if args.set else "") + ")")
 
 
 if __name__ == '__main__':

@@ -84,15 +84,17 @@ def main():
     print("1) 2 Player")
     print("2) Play the AI")
     choice = input("Select mode [1-2]: ").strip()
-    level = ai.DEFAULT_LEVEL   # the AI's difficulty, 1 (easiest) to 10
+    level = ai.DEFAULT_LEVEL   # the AI's difficulty on the dial
     ai_depth = 0               # 0 = no AI; otherwise 1-3 = an Easy / Medium / Hard level
     humanWhite = True
     if choice == '2':
-        answer = input(f"AI level, 1 (easiest) to 10 (hardest) [{level}]: ").strip()
+        for n in range(ai.MIN_LEVEL, ai.MAX_LEVEL + 1):
+            print(f"  {n}) {ai.level_name(n)}, about {ai.level_elo(n)} Elo")
+        answer = input(f"AI level, {ai.MIN_LEVEL} to {ai.MAX_LEVEL} [{level}]: ").strip()
         if answer.isdigit():
             level = max(ai.MIN_LEVEL, min(ai.MAX_LEVEL, int(answer)))
         ai_depth = ai.LEVELS[level]['tier']
-        print(f"  Level {level} ({ai.level_name(level)})")
+        print(f"  Level {level} ({ai.level_name(level)}, about {ai.level_elo(level)} Elo)")
         humanWhite = input("Play as (w)hite or (b)lack? [w]: ").strip().lower() != 'b'
 
     board = Board()

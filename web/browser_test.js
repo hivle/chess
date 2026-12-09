@@ -124,16 +124,17 @@ async function main() {
   check('switches: side, clock, flip board', s.side === false && s.clock === 1 && s.flip === true);
   await press('menuButtons', 'Play as Black');
   await press('menuButtons', 'Flip board: on');
-  await clickAt(await app(() => window.chessApp.dialMarks[9]));
-  check('the dial turns to the mark you click', (await state()).aiLevel === 9);
+  check('the dial has six levels', (await app(() => Object.keys(window.chessApp.dialMarks).length)) === 6);
+  await clickAt(await app(() => window.chessApp.dialMarks[6]));
+  check('the dial turns to the mark you click', (await state()).aiLevel === 6);
   await key('ArrowLeft'); await key('ArrowLeft'); await key('ArrowLeft');
   await page.mouse.wheel(0, -100); await wait(90);
-  check('arrow keys and the mouse wheel turn it too', (await state()).aiLevel === 7);
+  check('arrow keys and the mouse wheel turn it too', (await state()).aiLevel === 4);
 
   // --- A game against the computer, with a clock ---
   await press('menuButtons', 'Play AI');
   s = await state();
-  check('Play AI starts a game with the clock', !s.menu && s.aiDepth === 3 && s.time[0] > 299 && s.time[1] === 300);
+  check('Play AI starts a game with the clock', !s.menu && s.aiDepth === 2 && s.time[0] > 299 && s.time[1] === 300);
   await clickAt(await square('e2'));
   s = await state();
   check('a selected pawn shows its two moves', s.selected === 'e2' && s.targets === 2);
@@ -148,7 +149,7 @@ async function main() {
   check('the computer answers from its opening book', /^1\. e4 \S+$/.test(await moves()), `(${await moves()}; title "${s.title}")`);
   check('the opening is named in the title', /^Chess\s+\|\s+[A-Z].*\s+\|\s+1\. e4/.test(s.title));
   check('both clocks have run', s.time[0] < 300 && s.time[1] <= 300);
-  await move('a2', 'a3');   // out of the book: now it has to think (level 7 = half a second)
+  await move('a2', 'a3');   // out of the book: now it has to think
   await page.waitForFunction(() => window.chessApp.new.moveLog.length === 4, null, { timeout: 20000 });
   check('it thinks in the worker while the page keeps drawing',
     (await app(() => window.chessApp.engine.state)) === 'ready' && (await app(() => window.__frames)) > 10,
@@ -175,12 +176,12 @@ async function main() {
   await shot('web_saves');
   let list = await app(() => window.chessApp.saves.map((x) => `${x.describe()} | ${x.resultText()}`));
   check('Saved Games lists the new game and the old one', list.length === 2
-    && list[0] === 'Player vs Computer (level 7), 2 moves | In progress'
+    && list[0] === 'Player vs Computer (level 4), 2 moves | In progress'
     && list[1] === 'Player vs Computer (level 8), 3 moves | In progress', JSON.stringify(list));
   await key('ArrowDown');
   await key('Enter');
   s = await state();
-  check('a game saved by the old web version continues', !s.menu && !s.browsing && s.aiLevel === 8
+  check('a game saved by the old web version continues (level 8 of 10 becomes 6 of 6)', !s.menu && !s.browsing && s.aiLevel === 6
     && (await moves()) === '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6' && Math.abs(s.time[0] - 251.5) < 2, JSON.stringify(s.time));
   await key('l');
   await key('ArrowDown');

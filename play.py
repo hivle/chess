@@ -28,6 +28,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
     white, black = (230,196,146),(84,54,36)
     barColour, barText, barDim = (52, 34, 22), (240, 225, 200), (150, 125, 100)
     PROMO_CHOICES = ['Q', 'N', 'R', 'B']
+    AI_MIN_MS = 350   # the AI's move is shown no sooner than this after yours
 
     def __init__(self, side: bool = True, size: int = 600, flip: bool = False, ai_depth: int = 0):
         pygame.init()
@@ -74,6 +75,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         # bump the token so a search started on an old position is ignored
         self.aiToken = 0
         self.aiStartedToken = None
+        self.aiStartedAt = 0
         self.aiResults = {}
         self.caption = None
 
@@ -239,6 +241,8 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         if self.ai_depth == 0 or self.whiteTurn == side:
             return
         if self.aiToken in self.aiResults:
+            if time.get_ticks() - self.aiStartedAt < self.AI_MIN_MS:
+                return  # the lower levels answer in milliseconds: don't move before the eye can follow
             move = self.aiResults.pop(self.aiToken)
             self.aiResults.clear()  # drop stale results from cancelled searches
             if move:
@@ -247,6 +251,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             self.aiToken += 1
         elif self.aiStartedToken != self.aiToken:
             self.aiStartedToken = self.aiToken
+            self.aiStartedAt = time.get_ticks()
             # Search a copy, so the real board can be drawn/undone meanwhile;
             # pass the game's moves so the AI knows about repetitions
             threading.Thread(target=self._aiWorker,
