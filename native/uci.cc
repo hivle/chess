@@ -6,10 +6,13 @@
 //
 // It speaks the usual subset: uci, isready, ucinewgame, position, go
 // (movetime / wtime btime winc binc / depth / nodes / infinite), stop, quit,
-// and one option, OwnBook (use the opening book; off by default).
+// and two options: OwnBook (use the opening book; off by default) and
+// TieMargin (choose at random among moves this close to the best, in
+// centipawns - how the game's lower levels are made weaker).
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -35,6 +38,7 @@ struct Uci {
     ce_game* game = ce_new();
     std::thread searching;
     bool ownBook = false;
+    int tieMargin = 0;      // moves within this many centipawns of the best count as equal (weaker, more varied play)
     bool endless = false;   // the running search has no limit of its own ("go infinite")
     std::atomic<bool> running{false};   // true until the search thread has printed its move
     std::mt19937 random{std::random_device{}()};
@@ -99,6 +103,7 @@ struct Uci {
         ce_limits limits{};
         limits.max_depth = 64;
         limits.use_book = ownBook ? 1 : 0;
+        limits.tie_margin = tieMargin;
         limits.seed = static_cast<unsigned>(random());
         long long whiteTime = -1, blackTime = -1, whiteInc = 0, blackInc = 0, moveTime = -1;
         int movesToGo = 0;
@@ -155,13 +160,15 @@ struct Uci {
             in >> command;
             if (command == "uci") {
                 std::cout << "id name hivle chess\nid author hivle\n"
-                          << "option name OwnBook type check default false\nuciok" << std::endl;
+                          << "option name OwnBook type check default false\n"
+                          << "option name TieMargin type spin default 0 min 0 max 1000\nuciok" << std::endl;
             } else if (command == "isready") {
                 std::cout << "readyok" << std::endl;
             } else if (command == "setoption") {
                 std::string word, name, value;
                 in >> word >> name >> word >> value;  // name <Name> value <Value>
                 if (name == "OwnBook") ownBook = value == "true";
+                else if (name == "TieMargin") tieMargin = std::atoi(value.c_str());
             } else if (command == "ucinewgame") {
                 finish();
                 ce_set_fen(game, START);

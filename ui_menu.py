@@ -160,8 +160,8 @@ class MenuMixin:
         self._levelDial(margin, y, mx, my)
 
     def _levelDial(self, left: int, bottom: int, mx: int, my: int):
-        """The AI difficulty dial: a knob with ten marks, 1 (bottom left) round
-        to 10 (bottom right). Click or drag around it to turn it; the mouse
+        """The AI difficulty dial: a knob with a mark per level, 1 (bottom left) round
+        to the strongest (bottom right). Click or drag around it to turn it; the mouse
         wheel and the left/right arrow keys turn it a step."""
         r = max(26, self.square * 11 // 20)
         cx, cy = left + r + 6, bottom - r - 10
@@ -200,5 +200,6 @@ class MenuMixin:
         draw.circle(self.screen, dark, (cx, cy), max(3, r // 8))
 
         tx = rect.right + 6
-        self._shadowText(self.small, "AI level", (225, 205, 175), (tx, cy - self.medium.get_height()))
-        self._shadowText(self.medium, f"{self.ai_level} {ai.level_name(self.ai_level)}", pale, (tx, cy))
+        # The level, and the rating it plays at
+        self._shadowText(self.small, f"AI level {self.ai_level}", (225, 205, 175), (tx, cy - self.medium.get_height()))
+        self._shadowText(self.medium, f"{ai.level_elo(self.ai_level)} Elo", pale, (tx, cy))

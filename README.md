@@ -3,7 +3,7 @@ Full-featured chess with an AI opponent: legal moves only, castling, en passant,
 
 **Play it now: https://hivle.github.io/chess/** (no download; works on a phone).
 
-**The AI plays at about 1950 Elo**, strong club-player level, on its Hard levels. That is measured over 312 games against a rated opponent ([details](#the-ai)), and there are 10 levels below it down to beginner.
+**The AI plays at about 1950 Elo**, strong club-player level, at full strength. There are six levels, from about 800 (beginner) up to that, each labelled on the dial with the rating it was measured at over hundreds of games against a rated opponent ([details](#the-ai)).
 
 **What it is built with:**
 
@@ -79,7 +79,7 @@ The app appears in `dist/`, with the engine inside it. `Chess --selftest` checks
 
 ## Menu
 The AI plays a demo game against itself in the background. The game modes are in the lower right; the settings in the lower left:
-- **AI level dial** — the computer's strength, from 1 (easiest) to 10. Click or drag around the dial, or use the mouse wheel or **← / →**. Levels 1–3 are Easy, 4–6 Medium, 7–10 Hard.
+- **AI level dial** — the computer's strength, in six levels from about 800 Elo (beginner) to about 1950 (the engine at full strength). The dial shows the level's rating. Click or drag around it, or use the mouse wheel or **← / →**.
 - **Play as White / Black** — click to switch sides. As Black, the AI plays White and moves first.
 - **Clock: off / 5 min / 10 min** — click to change the time per side.
 - **Flip board: off / on** — in a 2 Player game, turn the board after every move so whoever is to move sits at the bottom. Press **F** during a game to switch it.
@@ -90,7 +90,7 @@ The AI plays a demo game against itself in the background. The game modes are in
 ## Saved games
 Press **S** (or **Save**) during a game to save it. Each game gets its own save; saving the same game again updates it.
 
-**Saved Games** (in the menu, or **L** / **Load** during a game) lists them newest first, with the date and time saved, who played (e.g. *Player vs Computer level 8*), how many moves, and the result or *In progress*. Pick one, then:
+**Saved Games** (in the menu, or **L** / **Load** during a game) lists them newest first, with the date and time saved, who played (e.g. *Player vs Computer level 4*), how many moves, and the result or *In progress*. Pick one, then:
 - **Continue** — carry on where you left off, with the same AI level, side and clock times
 - **Review** — open it in Game Review
 - **Delete** — press twice to confirm
@@ -154,7 +154,18 @@ The AI is deliberately home-made. It plays at about 1950 Elo on its Hard levels,
 
 **Openings.** From level 3 up, the AI knows about 140 common openings (Ruy Lopez, Sicilian, Queen's Gambit, King's Indian, London System and so on, `native/openings.txt`). While the game follows one it plays the book move at once, choosing at random where the book has several, so it opens sensibly and differently each game. Positions are recognised whatever order the moves came in. The opening's name is shown in the window title (in the terminal version, with `moves`). To add an opening, add a line to `native/openings.txt` and run `python make_book.py`. Game Review doesn't use the book: it always works the moves out.
 
-**The dial.** Levels 1–5 look a fixed number of half-moves ahead (1, 1, 2, 3, 4), and the low ones choose loosely among near-equal moves so they make mistakes. Levels 6–10 think for a fixed time per move: 0.2, 0.5, 1, 2 and 4 seconds.
+**The dial.** Six levels, each with a measured rating:
+
+| Level | Rating (about) | How it is held to that strength | Measured |
+|---|---|---|---|
+| 1 Beginner | 800 | looks at 400 positions a move, picks loosely among near-equal moves | below what the rated opponent can go: a rough figure |
+| 2 Casual | 1100 | 620 positions | 1040 and 1200 for settings either side of it |
+| 3 Improver | 1400 | 1,500 positions | 1426 ± 75 over 96 games |
+| 4 Club | 1650 | 10,000 positions | 1672 ± 85 over 72 games |
+| 5 Strong | 1800 | 35,000 positions | 1795 ± 86 over 72 games |
+| 6 Expert | 1950 | one second a move, no limit on positions | 1965 ± 89 over 72 games |
+
+Levels 1–5 are limited by how many positions the engine may look at, not by time, so they play the same on a fast computer, a slow one and in the browser, and they answer at once. Levels 3 and up also know the opening book. (The dial used to have ten levels, but the top five were within about 130 points of each other and there was a jump of several hundred in the middle. Games saved then continue at the nearest of today's levels.)
 
 **Speed.** About 1.2 million positions a second on one core of an ordinary Linux machine (`python bench_ai.py speed`), which takes it 9–11 half-moves deep in a second. In the browser (WebAssembly) it reaches about 950,000 a second. Two things got it there:
 
@@ -166,26 +177,16 @@ The AI is deliberately home-made. It plays at about 1950 Elo on its Hard levels,
 
 The fast interface is a small addition to the engine for the search: it hands out candidate moves without checking each one first (`pseudoMoves`), makes a move and takes it straight back if it leaves the king in check (`tryMove`), and can pass the turn (`passMove`). The engine's perft tests run through both interfaces and must count the same positions.
 
-**Strength**, measured by playing matches (`python bench_ai.py match`):
+**Strength over time.** The search after the fast interface beat the one before it 22.5–1.5 over 24 games at 0.2 seconds a move. Before it was removed, the Python AI on its Hard setting (3 half-moves deep) lost 0–10 to the first C++ search at one second a move.
 
-| Match | Result over 10 games |
-|---|---|
-| Level 8 (1 second per move) vs level 5 (4 half-moves deep) | 10 – 0 |
-| Level 5 (4 half-moves deep) vs level 3 (2 half-moves deep) | 10 – 0 |
-| The current search vs the one before the fast interface, both 0.2 seconds per move (24 games) | 22.5 – 1.5 |
-
-For scale, before it was removed the Python AI on its Hard setting (3 half-moves deep) lost 0–10 to the first C++ search at 1 second per move, and was about level with dial level 3.
-
-Ten or twenty games is a small sample, so read these as "clearly stronger", not as exact ratings.
-
-**Rating.** Measured, not guessed: about **1950 Elo** at one second a move (dial level 8), and about 1870 at a tenth of a second.
+**Rating.** Measured, not guessed: about **1950 Elo** at one second a move (the top level), and about 1870 at a tenth of a second.
 
 | Thinking time per move | Games | Estimated rating |
 |---|---|---|
 | 0.1 seconds | 240 | 1870 ± 52 |
-| 1 second (level 8) | 72 | 1965 ± 89 |
+| 1 second (level 6) | 72 | 1965 ± 89 |
 
-How: `python bench_elo.py` plays the engine against a rated opponent, from book openings with colours swapped, and works out the rating that best explains the results. The opponent was Stockfish 11 with its strength capped to 1600, 1800, 2000 and 2200 in turn (its `UCI_Elo` setting). At one second a move the engine scored 18–6 against 1800, 12.5–11.5 against 2000 and 2.5–21.5 against 2200. Stockfish is used here only as a ruler on the test machine; it is not in this project and the AI uses none of it. Read the number as "a strong club player", not to the last point: the ruler's ratings were calibrated at slower time limits than these quick games, and the ± is the statistical margin only.
+How: `python bench_elo.py` plays the engine (or one level's settings) against a rated opponent, from book openings with colours swapped, and works out the rating that best explains the results. The opponent was Stockfish 11 with its strength capped to 1600, 1800, 2000 and 2200 in turn (its `UCI_Elo` setting). At one second a move the engine scored 18–6 against 1800, 12.5–11.5 against 2000 and 2.5–21.5 against 2200. Stockfish is used here only as a ruler on the test machine; it is not in this project and the AI uses none of it. Read the number as "a strong club player", not to the last point: the ruler's ratings were calibrated at slower time limits than these quick games, and the ± is the statistical margin only.
 
 **UCI.** `python build_engine.py --uci` builds the engine as a UCI program (`native/build/chess_uci`), the standard interface between chess programs. With it the engine can be added to any chess GUI (Arena, Cute Chess, ...) and played against other engines; that is also how the rating above was measured.
 

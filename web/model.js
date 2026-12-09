@@ -230,7 +230,8 @@ const ChessModel = (function () {
   // ------------------------------------------------------------- saved games
   // One PGN per game, kept in the browser's localStorage under
   // 'chess-save:<file name>'. Extra headers let a game resume where it stopped:
-  // Mode, AILevel, Player, TimeControl, WhiteClock / BlackClock.
+  // Mode, AILevel (with AILevels: how many levels the dial had), Player,
+  // TimeControl, WhiteClock / BlackClock.
 
   const STORAGE_PREFIX = 'chess-save:';
   const MODES = { 0: '2 Player', 1: 'AI Easy', 2: 'AI Medium', 3: 'AI Hard' };
@@ -270,7 +271,11 @@ const ChessModel = (function () {
     // The AI's dial level (1-10), or null if the save doesn't say
     get level() {
       const level = parseInt(this.headers.AILevel, 10);
-      return Number.isNaN(level) ? null : level;
+      if (Number.isNaN(level)) return null;
+      if ('AILevels' in this.headers) return level;
+      // saved with the old ten-level dial: the nearest of today's levels in strength
+      const fromTen = (window.CHESS_CONFIG || {}).levelFromTen || {};
+      return fromTen[level] || null;
     }
     get playerWhite() { return (this.headers.Player || 'White') !== 'Black'; }
     // [white seconds, black seconds] left, or null if there was no clock
@@ -313,7 +318,7 @@ const ChessModel = (function () {
     pgn(game, result, white, black, mode, playerWhite, timeControl, clocks, level) {
       const extra = { Mode: MODES[mode] || '2 Player', Player: playerWhite ? 'White' : 'Black',
                       TimeControl: timeControl ? String(timeControl) : '-' };
-      if (mode && level) extra.AILevel = String(level);
+      if (mode && level) { extra.AILevel = String(level); extra.AILevels = '6'; }
       if (clocks && clocks[0] !== null) {
         extra.WhiteClock = clocks[0].toFixed(1);
         extra.BlackClock = clocks[1].toFixed(1);

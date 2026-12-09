@@ -13,36 +13,44 @@ from game import Board
 
 engine = game.engine  # the C++ engine (engine_native.py)
 
-# The difficulty dial: levels 1 (weakest) to 10.
-#   limits: for the engine's search. max_depth = half-moves looked ahead,
-#     time_ms = thinking time per move, tie_margin = moves within this many
-#     centipawns of the best count as equally good and one is picked at
-#     random - a big margin makes the low levels slip up.
+# The difficulty dial: six levels 150-300 Elo apart, each with the rating it
+# was measured at (python bench_elo.py; see the README).
+#   limits: for the engine's search.
+#     max_nodes = how many positions it may look at for a move. This is what
+#       sets the strength of levels 1-5, and it is the same on every computer
+#       and in the browser, however fast the machine.
+#     time_ms = thinking time per move (level 6: the engine at full strength).
+#     tie_margin = moves within this many centipawns of the best count as
+#       equally good and one is picked at random, so the lower levels slip up.
 #     use_book = in a known opening, play from the engine's opening book
-#     (native/openings.txt) instead of working the move out. The two weakest
-#     levels don't know any openings.
+#       (native/openings.txt). The two beginner levels don't know any openings.
+#   elo: the level's rating, shown on the dial.
 #   tier: the older three-step setting (1 Easy, 2 Medium, 3 Hard) the level
 #     belongs to; saved games and the command-line game still use it.
 LEVELS = {
-    1:  dict(name='Easy',   tier=1, limits=dict(max_depth=1, tie_margin=200)),
-    2:  dict(name='Easy',   tier=1, limits=dict(max_depth=1, tie_margin=60)),
-    3:  dict(name='Easy',   tier=1, limits=dict(max_depth=2, tie_margin=30, use_book=True)),
-    4:  dict(name='Medium', tier=2, limits=dict(max_depth=3, tie_margin=15, use_book=True)),
-    5:  dict(name='Medium', tier=2, limits=dict(max_depth=4, tie_margin=10, use_book=True)),
-    6:  dict(name='Medium', tier=2, limits=dict(max_depth=64, time_ms=200, tie_margin=5, use_book=True)),
-    7:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=500, tie_margin=3, use_book=True)),
-    8:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=1000, tie_margin=3, use_book=True)),
-    9:  dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=2000, tie_margin=3, use_book=True)),
-    10: dict(name='Hard',   tier=3, limits=dict(max_depth=64, time_ms=4000, tie_margin=3, use_book=True)),
+    1: dict(name='Beginner', elo=800,  tier=1, limits=dict(max_depth=64, max_nodes=400, tie_margin=20)),
+    2: dict(name='Casual',   elo=1100, tier=1, limits=dict(max_depth=64, max_nodes=620, tie_margin=13)),
+    3: dict(name='Improver', elo=1400, tier=2, limits=dict(max_depth=64, max_nodes=1500, tie_margin=10, use_book=True)),
+    4: dict(name='Club',     elo=1650, tier=2, limits=dict(max_depth=64, max_nodes=10000, tie_margin=5, use_book=True)),
+    5: dict(name='Strong',   elo=1800, tier=3, limits=dict(max_depth=64, max_nodes=35000, tie_margin=3, use_book=True)),
+    6: dict(name='Expert',   elo=1950, tier=3, limits=dict(max_depth=64, time_ms=1000, tie_margin=0, use_book=True)),
 }
-MIN_LEVEL, MAX_LEVEL, DEFAULT_LEVEL = 1, 10, 4
+MIN_LEVEL, MAX_LEVEL, DEFAULT_LEVEL = 1, 6, 3
 # The three old settings (Easy / Medium / Hard = 1 / 2 / 3) as dial levels
-LEVEL_FOR_DEPTH = {1: 2, 2: 5, 3: 8}
+LEVEL_FOR_DEPTH = {1: 2, 2: 4, 3: 6}
+# The dial used to have ten levels. A game saved then is continued at the
+# nearest of today's levels in strength.
+LEVEL_FROM_TEN = {1: 1, 2: 1, 3: 1, 4: 2, 5: 3, 6: 5, 7: 6, 8: 6, 9: 6, 10: 6}
 
 
 def level_name(level: int) -> str:
-    """'Easy', 'Medium' or 'Hard' for a dial level."""
+    """A word for a dial level: 'Beginner' ... 'Expert'."""
     return LEVELS[max(MIN_LEVEL, min(MAX_LEVEL, level))]['name']
+
+
+def level_elo(level: int) -> int:
+    """The rating a dial level plays at, about."""
+    return LEVELS[max(MIN_LEVEL, min(MAX_LEVEL, level))]['elo']
 
 
 def level_limits(level: int) -> dict:
@@ -97,10 +105,10 @@ def best_move(board: Board, depth: int = 3, randomize: bool = True,
 
     Args:
         board: Current board state.
-        level: Difficulty on the dial, 1-10 (see LEVELS). When given, `depth`
+        level: Difficulty on the dial, 1-6 (see LEVELS). When given, `depth`
             is ignored.
         depth: The older three-step difficulty: 1 = Easy, 2 = Medium, 3 = Hard
-            (dial levels 2, 5 and 8).
+            (dial levels 2, 4 and 6).
         randomize: pick randomly among equally good moves, for variety.
         moves: the game so far as (start, end, promotion), so the engine knows
             about repetitions. Defaults to board.moveLog; pass it when
