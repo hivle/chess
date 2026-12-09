@@ -194,10 +194,20 @@ class App {
     ctx.putImageData(pixels, 0, 0);
   }
 
-  // Keep the game exactly as big as the page it is shown in
+  // Keep the game exactly as big as the part of the page you can see. On a
+  // phone that changes as the browser's address bar slides in and out, and it
+  // is not what CSS calls 100vh - sizing by that left the game stretched, off
+  // centre and cut off at the bottom.
   fitBrowser() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const view = window.visualViewport;
+    const w = Math.round(view ? view.width : window.innerWidth);
+    const h = Math.round(view ? view.height : window.innerHeight);
     if (w < 160 || h < 180) return;   // the page is hidden or not laid out yet
+    const style = this.canvas.style;
+    if (style.width !== `${w}px` || style.height !== `${h}px`) {
+      style.width = `${w}px`;
+      style.height = `${h}px`;
+    }
     if (w !== this.canvas.width || h !== this.canvas.height) {
       this.canvas.width = w;
       this.canvas.height = h;

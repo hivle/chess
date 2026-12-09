@@ -944,6 +944,8 @@ Object.defineProperty(App.prototype, 'reviewIndex', { get() { return this.new.mo
   const canvas = document.getElementById('canvas');
   canvas.width = Math.max(160, window.innerWidth);
   canvas.height = Math.max(180, window.innerHeight);
+  canvas.style.width = `${canvas.width}px`;
+  canvas.style.height = `${canvas.height}px`;
   Promise.all([createChessEngine(), ChessDraw.loadFont(CONFIG.font || 'ka1.ttf'),
                ChessDraw.loadImage(CONFIG.sprites || 'spritesheet.png')])
     .then(([module, , sheet]) => {

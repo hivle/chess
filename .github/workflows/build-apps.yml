@@ -38,8 +38,9 @@ jobs:
       # it is the game's rules and AI, so everything after this step needs it.
       # g++ is already on all three runners (MinGW-w64 on Windows, clang on macOS).
       # --check loads the library into Python and runs a quick self-test.
+      # --uci also builds the engine as a UCI program (for chess GUIs and engine matches).
       - name: Build the C++ engine
-        run: python build_engine.py --check
+        run: python build_engine.py --uci --check
 
       - name: The engine's own tests
         if: runner.os != 'Windows'   # needs make; the engine's own repo tests Windows

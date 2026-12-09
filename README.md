@@ -1,9 +1,25 @@
 # Chess
 Full-featured chess with an AI opponent: legal moves only, castling, en passant, promotion to any piece, check/checkmate, and every draw rule (stalemate, threefold repetition, fifty-move rule, insufficient material). Games save and load as standard PGN files that other chess programs can open.
 
-**A C++ backend.** The rules and the AI run on my own C++ chess engine, which started as [chess-cpp](https://github.com/hivle/chess-cpp) and now lives and is developed in this repo under `engine/`. The window, menus and saved games are Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish, and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
+**Play it now: https://hivle.github.io/chess/** (no download; works on a phone).
 
-**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second) and an opening book, the old Python rules and Python AI were removed so the C++ engine is the only one, there are sound effects, and the [web version](#play-in-your-browser) was rewritten for HTML5 canvas: the same game, loading in a second instead of downloading Python first.
+**The AI plays at about 1950 Elo**, strong club-player level, on its Hard levels. That is measured over 312 games against a rated opponent ([details](#the-ai)), and there are 10 levels below it down to beginner.
+
+**What it is built with:**
+
+| Part | Technology |
+|---|---|
+| Chess engine: rules, search, opening book | C++17, written from scratch (no outside engine) |
+| Desktop app | Python and pygame, calling the engine through a C interface with `ctypes`; packaged with PyInstaller for Windows, macOS and Linux |
+| Web version | JavaScript on an HTML5 canvas; the same engine compiled to WebAssembly with Emscripten, with the AI in a Web Worker |
+| Terminal version | Python |
+| Engine interface | UCI, so it plugs into other chess programs |
+| Tests | pytest (about 250 tests), the engine's own C++ tests with perft counts, a headless-browser test of the web version |
+| Automation | GitHub Actions: builds and tests the apps on three systems, builds and deploys the website |
+
+**A C++ backend.** The rules and the AI run on my own C++ chess engine, which started as [chess-cpp](https://github.com/hivle/chess-cpp) and now lives and is developed in this repo under `engine/`. The window, menus and saved games are Python and pygame. The engine is original work: there is deliberately **no Stockfish** or any other outside engine in here. That means the AI is nowhere near as strong as Stockfish (about 1950 Elo against well over 3000), and that's fine: the point was to build the whole thing myself. See [The C++ engine](#the-c-engine) and [The AI](#the-ai).
+
+**Latest update:** the engine got a fast move generator (the AI searches about 4.5× more positions a second), an opening book and a UCI interface, and its rating was measured; the old Python rules and Python AI were removed so the C++ engine is the only one; there are sound effects; and the [web version](#play-in-your-browser) was rewritten for HTML5 canvas: the same game, loading in a second instead of downloading Python first.
 
 | Playing the AI | Title screen |
 |---|---|
@@ -120,6 +136,7 @@ How the pieces fit:
 | `engine/` | The engine: a `Board` class with the rules of chess, and its own tests (`make -C engine test`, including perft move counts) |
 | `native/chess_capi.*` | A small C interface around `Board`, so other languages can call it |
 | `native/search.*` | The AI: evaluation and search |
+| `native/uci.cc` | The engine as a UCI program, for chess GUIs and engine-vs-engine matches (`bench_elo.py` measures its rating with it) |
 | `native/openings.txt`, `native/book.*` | The opening book: about 140 common openings by name, and the code that plays from them. `make_book.py` checks every move is legal and turns the list into `book_data.h` for the engine |
 | `build_engine.py` | Compiles all of that into one shared library (`.dll` / `.so` / `.dylib`) |
 | `engine_native.py` | Loads the library into Python with `ctypes` |
@@ -131,7 +148,7 @@ How the pieces fit:
 | `web/` | The web version: the game again in JavaScript on an HTML5 canvas (`app.js` and `screens.js` mirror `play.py` and `ui_*.py`; `model.js` mirrors `game.py`, `savegames.py` and `review.py`). `make_font_metrics.py` measures how pygame spaces the font, so both versions lay text out identically |
 
 ## The AI
-The AI is deliberately home-made. It gives a casual player a real game, and it is far weaker than Stockfish or any serious engine.
+The AI is deliberately home-made. It plays at about 1950 Elo on its Hard levels, a strong club player (see **Rating** below): a real game for most people, and far weaker than Stockfish or any serious engine.
 
 **What it does** (`native/search.cc`): alpha-beta search with iterative deepening and a time budget, a transposition table, move ordering (captures first, then killer and history moves), null-move pruning, late-move reductions, a check extension and a capture search at the end of each line. It judges positions by material, piece placement, pawn structure (doubled, isolated and passed pawns) and king safety, and treats a repeated position or the fifty-move rule as a draw. Among moves it scores (nearly) the same it picks at random, so games vary.
 
@@ -160,6 +177,17 @@ The fast interface is a small addition to the engine for the search: it hands ou
 For scale, before it was removed the Python AI on its Hard setting (3 half-moves deep) lost 0–10 to the first C++ search at 1 second per move, and was about level with dial level 3.
 
 Ten or twenty games is a small sample, so read these as "clearly stronger", not as exact ratings.
+
+**Rating.** Measured, not guessed: about **1950 Elo** at one second a move (dial level 8), and about 1870 at a tenth of a second.
+
+| Thinking time per move | Games | Estimated rating |
+|---|---|---|
+| 0.1 seconds | 240 | 1870 ± 52 |
+| 1 second (level 8) | 72 | 1965 ± 89 |
+
+How: `python bench_elo.py` plays the engine against a rated opponent, from book openings with colours swapped, and works out the rating that best explains the results. The opponent was Stockfish 11 with its strength capped to 1600, 1800, 2000 and 2200 in turn (its `UCI_Elo` setting). At one second a move the engine scored 18–6 against 1800, 12.5–11.5 against 2000 and 2.5–21.5 against 2200. Stockfish is used here only as a ruler on the test machine; it is not in this project and the AI uses none of it. Read the number as "a strong club player", not to the last point: the ruler's ratings were calibrated at slower time limits than these quick games, and the ± is the statistical margin only.
+
+**UCI.** `python build_engine.py --uci` builds the engine as a UCI program (`native/build/chess_uci`), the standard interface between chess programs. With it the engine can be added to any chess GUI (Arena, Cute Chess, ...) and played against other engines; that is also how the rating above was measured.
 
 ## Run Tests
 ```
