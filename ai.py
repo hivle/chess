@@ -12,10 +12,7 @@ import random
 import game
 from game import Board, WHITE, BLACK
 
-try:
-    import engine_native
-except ImportError:
-    engine_native = None
+engine_native = game.engine_native  # the C++ engine: ctypes on the desktop, WebAssembly in the browser
 
 # The difficulty dial: levels 1 (weakest) to 10.
 #   native: limits for the C++ search. max_depth = half-moves looked ahead,

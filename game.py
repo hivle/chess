@@ -3,8 +3,10 @@
 Board has two rules backends behind one interface:
   - 'native': the C++ engine in engine/ (loaded by engine_native.py) decides
     which moves are legal, whether a king is in check, and makes the moves.
+    In the browser it is the same engine compiled to WebAssembly
+    (engine_web.py).
   - 'python': the original pure-Python rules below. Used when the engine
-    library isn't built, in the browser, or when CHESS_BACKEND=python.
+    isn't there, or when CHESS_BACKEND=python.
 Python always keeps the game record (undo/redo, move notation, PGN, the
 repetition list), and answers for positions the engine can't load (for
 example a test position with no kings).
@@ -12,10 +14,17 @@ example a test position with no kings).
 import os
 import threading
 
-try:
-    import engine_native
-except ImportError:  # e.g. a build without ctypes
-    engine_native = None
+import sys
+
+if sys.platform == 'emscripten':
+    # In the browser the same engine is WebAssembly in the page; engine_web.Game
+    # has the methods of engine_native.Game
+    import engine_web as engine_native
+else:
+    try:
+        import engine_native
+    except ImportError:  # e.g. a build without ctypes
+        engine_native = None
 
 # Colour constants
 EMPTY = 0

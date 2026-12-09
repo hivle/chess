@@ -54,10 +54,11 @@ jobs:
           test -f build_web/site/index.html
           ls build_web/site/chess_*.apk   # versioned game file, so browsers fetch the new one
           # the engine: WebAssembly module, its loader, the worker and the page bridge
-          ls build_web/site/chess_engine_*.wasm build_web/site/chess_engine_worker_*.js
+          ls build_web/site/chess_engine_*.wasm build_web/site/chess_engine_worker_*.js build_web/site/chess_engine_api_*.js
           grep -q 'chess_engine_bridge_' build_web/site/index.html
 
-      # Run the WebAssembly engine once (in Node, as a worker would) to prove it searches
+      # Run the WebAssembly engine in Node through the same JavaScript interface the
+      # page uses: rules (legal moves, mate, undo, promotion) and a search
       - name: Check the WebAssembly engine works
         run: node native/web/selftest.js build_web/site
 

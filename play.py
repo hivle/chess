@@ -829,6 +829,15 @@ async def main_async():
     """The game loop. It's async so the web version can hand control back to
     the browser every frame (await asyncio.sleep(0)); on the desktop that
     costs nothing."""
+    if WEB:
+        # The engine in the page (WebAssembly) may still be loading: give it a
+        # moment, then use it for the rules. Without it the Python rules play.
+        import game
+        for _ in range(600):
+            if engine_web.rules_status() != 'loading':
+                break
+            await asyncio.sleep(0.02)
+        game.set_backend('auto')
     g1 = play(True, flip=False, ai_depth=0)  # the menu sets side and AI level
     clock = time.Clock()
     while g1.running:

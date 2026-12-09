@@ -109,7 +109,7 @@ def build_engine_wasm(site: str) -> bool:
            '-fexceptions',                       # the engine's FEN reader uses try/catch
            *[os.path.join(HERE, s) for s in ENGINE_SOURCES],
            '-o', os.path.join(site, engine_js),
-           '-sENVIRONMENT=worker', '-sMODULARIZE=1', '-sEXPORT_NAME=createChessEngine',
+           '-sENVIRONMENT=web,worker', '-sMODULARIZE=1', '-sEXPORT_NAME=createChessEngine',
            '-sALLOW_MEMORY_GROWTH=1',            # the search's table is 16 MB
            '-sEXPORTED_FUNCTIONS=_malloc,_free',  # plus every CE_API function (EMSCRIPTEN_KEEPALIVE)
            '-sEXPORTED_RUNTIME_METHODS=HEAP32,HEAPU32,stringToUTF8,UTF8ToString,lengthBytesUTF8']
@@ -117,9 +117,10 @@ def build_engine_wasm(site: str) -> bool:
     subprocess.run(cmd, check=True)
 
     names = {'chess_engine.js': engine_js,
+             'chess_engine_api.js': f'chess_engine_api_{v}.js',
              'chess_engine_worker.js': f'chess_engine_worker_{v}.js',
              'chess_engine_bridge.js': f'chess_engine_bridge_{v}.js'}
-    for source in ('chess_engine_worker.js', 'chess_engine_bridge.js'):
+    for source in ('chess_engine_api.js', 'chess_engine_worker.js', 'chess_engine_bridge.js'):
         with open(os.path.join(ENGINE_WEB, source)) as f:
             text = f.read()
         for plain, versioned in names.items():
@@ -127,11 +128,12 @@ def build_engine_wasm(site: str) -> bool:
         with open(os.path.join(site, names[source]), 'w') as f:
             f.write(text)
 
-    # Load the bridge before the page's own scripts start Python
+    # Load the engine and its bridge before the page's own scripts start Python
     index = os.path.join(site, 'index.html')
     with open(index) as f:
         html = f.read()
-    tag = f'<script src="{names["chess_engine_bridge.js"]}"></script>\n'
+    tag = ''.join(f'<script src="{names[name]}"></script>\n'
+                  for name in ('chess_engine.js', 'chess_engine_api.js', 'chess_engine_bridge.js'))
     if '</head>' not in html:
         raise SystemExit("build_web.py: pygbag's page has no </head> to add the engine script to")
     with open(index, 'w') as f:
