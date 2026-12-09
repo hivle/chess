@@ -113,8 +113,9 @@ def main():
             move = best_move(board, ai_depth)
             if move is None:
                 continue  # no legal move: the game-over check above reports it
-            print(f"  AI plays: {board.notation(move[0], move[1])}")
-            board.move(move[0], move[1])
+            promotion = getattr(move, 'promotion', 'Q')
+            print(f"  AI plays: {board.notation(move[0], move[1], promotion)}")
+            board.move(move[0], move[1], promotion=promotion)
             continue
 
         words = input(f"  {turn} > ").strip().split()

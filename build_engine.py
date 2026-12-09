@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Compile the C++ chess engine (engine/ + native/) into a shared library that
+the game loads with ctypes:
+
+    python build_engine.py          # -> native/build/libchessengine.so (.dylib on Mac, chessengine.dll on Windows)
+    python build_engine.py --check  # also load it and run a quick self-test
+
+Needs a C++17 compiler: g++ or clang++ (on Windows, MinGW-w64 g++, e.g. from MSYS2).
+Set the CXX environment variable to choose one. Without the library the game
+still works: it falls back to the Python rules and AI.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT_DIR = os.path.join(HERE, 'native', 'build')
+SOURCES = ['engine/chess.cc', 'engine/posn.cc', 'native/chess_capi.cc', 'native/search.cc']
+
+
+def library_name() -> str:
+    if sys.platform == 'win32':
+        return 'chessengine.dll'
+    if sys.platform == 'darwin':
+        return 'libchessengine.dylib'
+    return 'libchessengine.so'
+
+
+def find_compiler() -> str:
+    for name in filter(None, [os.environ.get('CXX'), 'g++', 'clang++', 'c++']):
+        path = shutil.which(name)
+        if path:
+            return path
+    sys.exit("No C++ compiler found (tried $CXX, g++, clang++, c++). "
+             "Install one, or play without the engine: the game falls back to Python.")
+
+
+def build() -> str:
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, library_name())
+    cmd = [find_compiler(), '-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow',
+           '-shared', '-fvisibility=hidden']
+    if sys.platform == 'win32':
+        # Put the C++ runtime inside the DLL, so it loads on a PC without MinGW
+        cmd += ['-static', '-static-libgcc', '-static-libstdc++']
+    else:
+        cmd += ['-fPIC']
+    if os.environ.get('WERROR'):
+        cmd.append('-Werror')
+    cmd += [os.path.join(HERE, s) for s in SOURCES] + ['-o', out]
+    print(' '.join(cmd))
+    subprocess.run(cmd, check=True)
+    print(f"Built {out}")
+    return out
+
+
+def check():
+    """Load the library and make sure it plays chess."""
+    sys.path.insert(0, HERE)
+    import engine_native
+    lib = engine_native.load()
+    if lib is None:
+        sys.exit(f"Built the library but couldn't load it: {engine_native.load_error()}")
+    game = engine_native.Game()
+    nodes = game.perft(4)
+    assert nodes == 197281, f"perft(4) from the start should be 197281, got {nodes}"
+    move = game.search(max_depth=4)
+    assert move.found, "the search found no move from the starting position"
+    print(f"Self-test OK: perft(4) = {nodes}, search depth {move.depth} -> "
+          f"{engine_native.square_name(move.start)}{engine_native.square_name(move.end)}")
+
+
+if __name__ == '__main__':
+    build()
+    if '--check' in sys.argv:
+        check()

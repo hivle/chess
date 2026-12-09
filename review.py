@@ -9,10 +9,16 @@ The win% and accuracy formulas are the ones lichess publishes.
 """
 import math
 from dataclasses import dataclass
+import game
+import ai
 from game import Board
-from ai import minimax
 
-REVIEW_DEPTH = 2  # 2 plies + capture search: ~0.1-0.2s per move
+REVIEW_DEPTH = 2         # Python AI: 2 half-moves + capture search, ~0.1-0.2s per move
+NATIVE_REVIEW_DEPTH = 5  # C++ engine: 5 half-moves in about the same time
+
+
+def default_depth() -> int:
+    return NATIVE_REVIEW_DEPTH if game.backend() == 'native' else REVIEW_DEPTH
 
 # (label, most winning-chance % the move may lose), best first.
 # "Best" means the engine's own choice (or no measurable loss).
@@ -65,20 +71,25 @@ def classify(drop: float, playedBest: bool) -> str:
     return "Blunder"
 
 
-def iter_review(moves, depth: int = REVIEW_DEPTH):
+def iter_review(moves, depth: int | None = None):
     """Grade the moves one at a time, yielding each MoveReview as it's done.
     Lets a caller do a little work per frame (the web version can't use
-    background threads)."""
+    background threads). depth: half-moves searched (default: default_depth())."""
+    depth = default_depth() if depth is None else depth
     board = Board()
+    engine = ai.native_game(board)  # follows the game move by move, so it knows its history
     for ply, (start, end, promotion) in enumerate(moves):
         white = board.state["whiteTurn"]
-        bestScore, best = minimax(board.copy(), depth, -INF, INF, white)
+        bestScore, best = ai.analyse(board, depth, engine)
         san = board.notation(start, end, promotion)
-        bestSan = board.notation(*best) if best else ''
+        bestSan = board.notation(best[0], best[1], getattr(best, 'promotion', 'Q')) if best else ''
 
         after = board.copy()
         after.move(start, end, False, promotion)
-        playedScore, _ = minimax(after, depth - 1, -INF, INF, not white)
+        if engine is not None and not engine.move(ai.engine_native.square_index(start),
+                                                  ai.engine_native.square_index(end), promotion):
+            engine = None  # the engine won't play it (shouldn't happen): finish with the Python AI
+        playedScore, _ = ai.analyse(after, depth - 1, engine)
 
         # Winning chances from the mover's point of view, before and after
         before = win_percent(bestScore) if white else 100 - win_percent(bestScore)
@@ -91,7 +102,7 @@ def iter_review(moves, depth: int = REVIEW_DEPTH):
         board.move(start, end, False, promotion)
 
 
-def review_moves(moves, depth: int = REVIEW_DEPTH, on_progress=None, should_stop=None) -> list[MoveReview]:
+def review_moves(moves, depth: int | None = None, on_progress=None, should_stop=None) -> list[MoveReview]:
     """Grade each move of a game played from the starting position.
 
     moves: list of (start, end, promotion), e.g. from Board.moveLog.

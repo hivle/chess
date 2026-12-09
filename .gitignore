@@ -14,3 +14,6 @@ dist/
 
 # Web build output (build_web.py)
 build_web/
+
+# C++ engine build output (build_engine.py)
+native/build/

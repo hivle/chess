@@ -295,8 +295,12 @@ class play:
     def aiThinking(self) -> bool:
         return self.aiStartedToken == self.aiToken and self.aiToken not in self.aiResults
 
-    def _aiWorker(self, board, history, token):
-        self.aiResults[token] = best_move(board, self.ai_depth, history=history)
+    def _moveList(self):
+        """The game so far as (start, end, promotion), for the C++ engine."""
+        return [(s, e, promo) for s, e, _, promo in self.new.moveLog]
+
+    def _aiWorker(self, board, history, moves, token):
+        self.aiResults[token] = best_move(board, self.ai_depth, history=history, moves=moves)
 
     def updateAI(self, side: bool):
         """Start the AI on its turn, and play its move once the search is done.
@@ -309,7 +313,8 @@ class play:
             move = self.aiResults.pop(self.aiToken)
             self.aiResults.clear()  # drop stale results from cancelled searches
             if move:
-                self.new.move(move[0], move[1])
+                # The C++ engine may choose to promote to something other than a queen
+                self.new.move(move[0], move[1], promotion=getattr(move, 'promotion', 'Q'))
             self.aiToken += 1
         elif self.aiStartedToken != self.aiToken:
             self.aiStartedToken = self.aiToken
@@ -317,14 +322,15 @@ class play:
             # pass the game's positions so the AI knows about repetitions
             if THREADS:
                 threading.Thread(target=self._aiWorker,
-                                 args=(self.new.copy(), list(self.new.positions), self.aiToken),
+                                 args=(self.new.copy(), list(self.new.positions),
+                                       self._moveList(), self.aiToken),
                                  daemon=True).start()
         elif not THREADS:
             # The whole search happens inside this frame. Charge it to the AI's
             # clock now, while it's still the AI's turn; otherwise the next
             # frame's long dt would come off the player's clock instead.
             started = time.get_ticks()
-            self._aiWorker(self.new.copy(), list(self.new.positions), self.aiToken)
+            self._aiWorker(self.new.copy(), list(self.new.positions), self._moveList(), self.aiToken)
             spent = time.get_ticks() - started
             self.tickClock(spent)
             self.searchMs += spent
