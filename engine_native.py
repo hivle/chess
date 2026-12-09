@@ -1,0 +1,212 @@
+"""Loads the C++ chess engine (engine/ + native/, built by build_engine.py) with
+ctypes and wraps it in a small Python class.
+
+    import engine_native
+    if engine_native.available():
+        g = engine_native.Game()                 # starting position
+        g.move(52, 36)                           # e2e4 (squares are row * 8 + col, a8 = 0)
+        best = g.search(time_ms=500)
+
+If the library is missing or can't be loaded, available() is False and
+load_error() says why; the game then uses its Python rules and AI.
+"""
+import ctypes
+import os
+import sys
+
+ABI_VERSION = 1
+_LIB_NAMES = {'win32': 'chessengine.dll', 'darwin': 'libchessengine.dylib'}
+
+_lib = None
+_error = None
+_tried = False
+
+IN_PROGRESS, WHITE_WINS, BLACK_WINS, DRAW = 0, 1, 2, 3
+MATE_SCORE = 90000  # |score| above this means a forced mate
+
+
+class _Limits(ctypes.Structure):
+    _fields_ = [('max_depth', ctypes.c_int), ('time_ms', ctypes.c_int),
+                ('max_nodes', ctypes.c_longlong), ('tie_margin', ctypes.c_int),
+                ('seed', ctypes.c_uint)]
+
+
+class _SearchResult(ctypes.Structure):
+    _fields_ = [('start', ctypes.c_int), ('end', ctypes.c_int), ('promotion', ctypes.c_int),
+                ('score', ctypes.c_int), ('depth', ctypes.c_int), ('nodes', ctypes.c_longlong),
+                ('time_ms', ctypes.c_int), ('equal_moves', ctypes.c_int)]
+
+    @property
+    def found(self) -> bool:
+        return self.start >= 0
+
+    @property
+    def promotion_letter(self) -> str:
+        """'Q', 'R', 'B' or 'N' ('Q' when the move isn't a promotion)."""
+        return chr(self.promotion).upper() if self.promotion else 'Q'
+
+
+def library_path() -> str | None:
+    """Where the library should be: $CHESS_ENGINE_LIB, inside a PyInstaller app,
+    or native/build/ next to this file."""
+    name = _LIB_NAMES.get(sys.platform, 'libchessengine.so')
+    candidates = []
+    if os.environ.get('CHESS_ENGINE_LIB'):
+        candidates.append(os.environ['CHESS_ENGINE_LIB'])
+    bundle = getattr(sys, '_MEIPASS', None)  # set inside Chess.exe / Chess.app
+    if bundle:
+        candidates += [os.path.join(bundle, name), os.path.join(bundle, 'native', 'build', name)]
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(here, 'native', 'build', name))
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def load():
+    """The loaded library, or None. Tries once and remembers the outcome."""
+    global _lib, _error, _tried
+    if _tried:
+        return _lib
+    _tried = True
+    if sys.platform == 'emscripten':
+        _error = "the browser version can't load native libraries"
+        return None
+    path = library_path()
+    if path is None:
+        _error = "library not built (run: python build_engine.py)"
+        return None
+    try:
+        lib = ctypes.CDLL(path)
+        lib.ce_abi_version.restype = ctypes.c_int
+        if lib.ce_abi_version() != ABI_VERSION:
+            _error = f"{path} is version {lib.ce_abi_version()}, this game needs {ABI_VERSION}: rebuild it"
+            return None
+        _declare(lib)
+    except (OSError, AttributeError) as e:
+        _error = f"couldn't load {path}: {e}"
+        return None
+    _lib = lib
+    return _lib
+
+
+def available() -> bool:
+    return load() is not None
+
+
+def load_error() -> str | None:
+    load()
+    return _error
+
+
+def _declare(lib):
+    p, i, ip = ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int)
+    signatures = {
+        'ce_new': (p, []), 'ce_free': (None, [p]),
+        'ce_set_fen': (i, [p, ctypes.c_char_p]), 'ce_get_fen': (i, [p, ctypes.c_char_p, i]),
+        'ce_board': (None, [p, ctypes.c_char_p]), 'ce_white_to_move': (i, [p]),
+        'ce_legal_from': (i, [p, i, ip, ip]), 'ce_legal_all': (i, [p, ip, i]),
+        'ce_has_legal_move': (i, [p]), 'ce_in_check': (i, [p, i]),
+        'ce_move': (i, [p, i, i, i]), 'ce_revert': (i, [p]), 'ce_result': (i, [p]),
+        'ce_perft': (ctypes.c_longlong, [p, i]), 'ce_eval': (i, [p]),
+        'ce_search': (i, [p, ctypes.POINTER(_Limits), ctypes.POINTER(_SearchResult)]),
+        'ce_stop': (None, [p]),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = restype, argtypes
+
+
+def square_index(name: str) -> int:
+    """'e4' -> 36 (row * 8 + col, row 0 = rank 8)."""
+    return (ord('8') - ord(name[1])) * 8 + (ord(name[0]) - ord('a'))
+
+
+def square_name(index: int) -> str:
+    return chr(ord('a') + index % 8) + chr(ord('8') - index // 8)
+
+
+class Game:
+    """One game inside the C++ engine. Not safe to share between threads,
+    except stop(), which is meant to be called from another thread."""
+
+    def __init__(self, fen: str | None = None):
+        self._lib = load()
+        if self._lib is None:
+            raise RuntimeError(f"chess engine library not available: {_error}")
+        self._g = self._lib.ce_new()
+        if not self._g:
+            raise MemoryError("ce_new failed")
+        self._ints = (ctypes.c_int * 32)()
+        self._ints2 = (ctypes.c_int * 32)()
+        if fen is not None and not self.set_fen(fen):
+            raise ValueError(f"not a valid position: {fen!r}")
+
+    def __del__(self):
+        lib, g = getattr(self, '_lib', None), getattr(self, '_g', None)
+        if lib is not None and g:
+            lib.ce_free(g)
+            self._g = None
+
+    def set_fen(self, fen: str) -> bool:
+        return bool(self._lib.ce_set_fen(self._g, fen.encode('ascii', 'replace')))
+
+    def fen(self) -> str:
+        buf = ctypes.create_string_buffer(128)
+        n = self._lib.ce_get_fen(self._g, buf, 128)
+        return buf.value.decode('ascii') if n >= 0 else ''
+
+    def board(self) -> str:
+        """The 64 squares as one string, a8 first; ' ' = empty."""
+        buf = ctypes.create_string_buffer(64)
+        self._lib.ce_board(self._g, buf)
+        return buf.raw.decode('ascii')
+
+    def white_to_move(self) -> bool:
+        return bool(self._lib.ce_white_to_move(self._g))
+
+    def legal_from(self, start: int) -> tuple[list[int], list[int]]:
+        """(quiet destinations, capture destinations) of the piece on `start`."""
+        n = self._lib.ce_legal_from(self._g, start, self._ints, self._ints2)
+        return list(self._ints[:n % 256]), list(self._ints2[:n // 256])
+
+    def legal_all(self) -> list[tuple[int, int]]:
+        buf = (ctypes.c_int * 256)()
+        n = min(self._lib.ce_legal_all(self._g, buf, 256), 256)
+        return [(m // 64, m % 64) for m in buf[:n]]
+
+    def has_legal_move(self) -> bool:
+        return bool(self._lib.ce_has_legal_move(self._g))
+
+    def in_check(self, white: bool) -> bool:
+        return bool(self._lib.ce_in_check(self._g, int(white)))
+
+    def move(self, start: int, end: int, promotion: str = 'q') -> bool:
+        return bool(self._lib.ce_move(self._g, start, end, ord(promotion.lower()[:1] or 'q')))
+
+    def revert(self) -> bool:
+        return bool(self._lib.ce_revert(self._g))
+
+    def result(self) -> int:
+        return self._lib.ce_result(self._g)
+
+    def perft(self, depth: int) -> int:
+        return self._lib.ce_perft(self._g, depth)
+
+    def evaluate(self) -> int:
+        """Centipawns from White's side."""
+        return self._lib.ce_eval(self._g)
+
+    def search(self, max_depth: int = 64, time_ms: int = 0, max_nodes: int = 0,
+               tie_margin: int = 0, seed: int = 0) -> _SearchResult:
+        """Find the best move. ctypes releases Python's lock while the C++ code
+        runs, so a search in a background thread doesn't freeze the window."""
+        limits = _Limits(max_depth, time_ms, max_nodes, tie_margin, seed & 0xFFFFFFFF)
+        result = _SearchResult()
+        self._lib.ce_search(self._g, ctypes.byref(limits), ctypes.byref(result))
+        return result
+
+    def stop(self):
+        """Make a search running on this game (in another thread) return quickly."""
+        self._lib.ce_stop(self._g)

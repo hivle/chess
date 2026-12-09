@@ -1,3 +1,22 @@
+"""Chess rules and game record.
+
+Board has two rules backends behind one interface:
+  - 'native': the C++ engine in engine/ (loaded by engine_native.py) decides
+    which moves are legal, whether a king is in check, and makes the moves.
+  - 'python': the original pure-Python rules below. Used when the engine
+    library isn't built, in the browser, or when CHESS_BACKEND=python.
+Python always keeps the game record (undo/redo, move notation, PGN, the
+repetition list), and answers for positions the engine can't load (for
+example a test position with no kings).
+"""
+import os
+import threading
+
+try:
+    import engine_native
+except ImportError:  # e.g. a build without ctypes
+    engine_native = None
+
 # Colour constants
 EMPTY = 0
 WHITE = 1
@@ -23,6 +42,41 @@ KNIGHT_JUMPS = [
     (-2, -1), (-2, 1), (-1, -2), (-1, 2),
     (1, -2), (1, 2), (2, -1), (2, 1)
 ]
+
+
+_backend = 'python'
+_thread = threading.local()  # each thread gets its own engine game to ask
+
+
+def set_backend(name: str) -> str:
+    """Choose the rules backend: 'native', 'python' or 'auto' (native if the
+    library loads). Returns the backend now in use. Asking for 'native'
+    without the library raises RuntimeError."""
+    global _backend
+    have = engine_native is not None and engine_native.available()
+    if name == 'native' and not have:
+        why = engine_native.load_error() if engine_native else "engine_native can't be imported"
+        raise RuntimeError(f"native chess engine not available: {why}")
+    _backend = 'native' if (name == 'native' or (name == 'auto' and have)) else 'python'
+    return _backend
+
+
+def backend() -> str:
+    """'native' (C++ engine) or 'python'."""
+    return _backend
+
+
+# CHESS_BACKEND=python forces the Python rules; =native insists on the engine
+set_backend(os.environ.get('CHESS_BACKEND', 'auto').lower() or 'auto')
+
+
+def _square(name: str) -> int:
+    """'e4' -> the engine's square number (row * 8 + col, a8 = 0)."""
+    return (ord('8') - ord(name[1])) * 8 + (ord(name[0]) - ord('a'))
+
+
+def _squareName(index: int) -> str:
+    return chr(ord('a') + index % 8) + chr(ord('8') - index // 8)
 
 
 # Lowercase for Black pieces, uppercase for White, 'N' is for knight
@@ -79,6 +133,48 @@ class Board:
         flags = ''.join('1' if s[k] else '0' for k in
                         ("whiteTurn", "whiteCastle", "whiteCastleLong", "blackCastle", "blackCastleLong"))
         return cells + flags
+
+    def toFEN(self, whiteToMove: bool | None = None) -> str:
+        """The position as FEN text. whiteToMove overrides whose turn it is.
+        The move number is always 1 (the board doesn't count moves)."""
+        s = self.state
+        white = s["whiteTurn"] if whiteToMove is None else whiteToMove
+        rows = []
+        for row in self.board:
+            text, empties = '', 0
+            for cell in row:
+                if cell in ('0', 'X'):
+                    empties += 1
+                else:
+                    text += (str(empties) if empties else '') + cell
+                    empties = 0
+            rows.append(text + (str(empties) if empties else ''))
+        castling = ''.join(letter for letter, key in (('K', "whiteCastle"), ('Q', "whiteCastleLong"),
+                                                      ('k', "blackCastle"), ('q', "blackCastleLong")) if s[key])
+        # The en passant ghost: on rank 6 for White to take, rank 3 for Black
+        epRow = 2 if white else 5
+        ep = '-'
+        if 'X' in self.board[epRow]:
+            ep = self.chessPos(epRow, self.board[epRow].index('X'))
+        clock = max(0, int(s["repeatedMoves"]))
+        return f"{'/'.join(rows)} {'w' if white else 'b'} {castling or '-'} {ep} {clock} 1"
+
+    def _engine(self, whiteToMove: bool | None = None):
+        """This thread's C++ engine game, set to this position - or None when
+        the Python rules should answer (backend is 'python', or the engine
+        can't load the position)."""
+        if _backend != 'native':
+            return None
+        # The engine ends the game itself on the 50-move rule; here Python does
+        # that (isDraw), so the engine is always asked with a fresh clock.
+        fen = self.toFEN(whiteToMove).rsplit(' ', 2)[0] + ' 0 1'
+        game = getattr(_thread, 'game', None)
+        if game is None:
+            game = _thread.game = engine_native.Game()
+            _thread.fen = None
+        if _thread.fen != fen:
+            _thread.fen = fen if game.set_fen(fen) else None
+        return game if _thread.fen == fen else None
 
     def isPromotion(self, start: str, end: str) -> bool:
         """True if moving start->end takes a pawn to the last rank."""
@@ -279,6 +375,10 @@ class Board:
             return False
         if self.colour(start) != (WHITE if self.state["whiteTurn"] else BLACK):
             return False
+        engine = self._engine()
+        if engine is not None:
+            quiet, captures = engine.legal_from(_square(start))
+            return _square(end) in quiet or _square(end) in captures
         empty, attacks = self.legal(start)
         if end not in empty and end not in attacks:
             return False
@@ -306,6 +406,50 @@ class Board:
             self.moveLog.append((start, end, self.notation(start, end, promotion), promotion))
             self.redoStack.clear()  # a new move makes the undone moves unreachable
 
+        # Real moves are made by the engine; look-ahead copies trying unchecked
+        # moves (the Python AI) and positions the engine can't load use Python.
+        if not ((self.recording or test) and self._applyNative(start, end, promotion)):
+            self._applyPython(start, end, promotion, isWhite)
+
+        # Threefold repetition: the same position (incl. turn and castling) a 3rd time
+        if self.recording:
+            key = self.positionKey()
+            self.positions.append(key)
+            if self.positions.count(key) >= 3:
+                self.gameDraw = True
+
+        return True
+
+    def _applyNative(self, start: str, end: str, promotion: str) -> bool:
+        """Make the move with the C++ engine and copy the result here.
+        False (nothing changed) if the engine isn't in use or refuses the move."""
+        engine = self._engine()
+        if engine is None:
+            return False
+        piece = self.name(start)
+        capture = self.isEnemy(start, end)
+        if not engine.move(_square(start), _square(end), promotion):
+            return False
+        cells = engine.board()
+        castling = engine.fen().split(' ')[2]
+        _thread.fen = None  # the engine game moved on; set it up afresh next time
+
+        for r in range(8):
+            for c in range(8):
+                cell = cells[r * 8 + c]
+                self.board[r][c] = '0' if cell == ' ' else cell
+        # Ghost square behind a pawn that just moved two squares (for en passant)
+        if piece in ('P', 'p') and abs(int(end[1]) - int(start[1])) == 2:
+            self.setValue(start[0] + str((int(start[1]) + int(end[1])) // 2), 'X')
+        s = self.state
+        s["whiteTurn"] = not s["whiteTurn"]
+        s["whiteCastle"], s["whiteCastleLong"] = 'K' in castling, 'Q' in castling
+        s["blackCastle"], s["blackCastleLong"] = 'k' in castling, 'q' in castling
+        s["repeatedMoves"] = 0 if (capture or piece in ('P', 'p')) else s["repeatedMoves"] + 1
+        return True
+
+    def _applyPython(self, start: str, end: str, promotion: str, isWhite: bool):
+        """Make the move with the Python rules (no legality check)."""
         self.state["repeatedMoves"] += 1
         if self.isEnemy(start, end):
             self.state["repeatedMoves"] = 0
@@ -362,15 +506,6 @@ class Board:
         if start in ('h8', 'e8') or end == 'h8': self.state["blackCastle"] = False
         if start in ('a8', 'e8') or end == 'a8': self.state["blackCastleLong"] = False
 
-        # Threefold repetition: the same position (incl. turn and castling) a 3rd time
-        if self.recording:
-            key = self.positionKey()
-            self.positions.append(key)
-            if self.positions.count(key) >= 3:
-                self.gameDraw = True
-
-        return True
-
     def back(self) -> bool:
         """Undo the last move. It can be replayed with forward()."""
         if not self.history:
@@ -422,6 +557,9 @@ class Board:
                 return self.chessPos(r, row.index(king))
 
     def inCheck(self, isWhite: bool) -> bool:
+        engine = self._engine(isWhite)
+        if engine is not None:
+            return engine.in_check(isWhite)
         return self.isAttacked(isWhite, self.locateKing(isWhite))
 
     def isMate(self, whiteToMove: bool) -> bool:
@@ -452,6 +590,9 @@ class Board:
         return not self._hasLegalMove(whiteToMove)
 
     def _hasLegalMove(self, whiteToMove: bool) -> bool:
+        engine = self._engine(whiteToMove)
+        if engine is not None:
+            return engine.has_legal_move()
         clr = WHITE if whiteToMove else BLACK
         for r in range(8):
             for c in range(8):
@@ -566,6 +707,17 @@ class Board:
         """Return only truly legal moves (excludes moves that leave king in check)."""
         isWhite = self.colour(target) == WHITE
         emptySquares, attacks = self.legal(target)
+        # The engine answers for the side to move; for the other side's pieces
+        # (only asked about in tests) the Python rules do.
+        engine = self._engine() if (self.onBoard(target) and self.colour(target) ==
+                                    (WHITE if self.state["whiteTurn"] else BLACK)) else None
+        if engine is not None:
+            quiet, captures = engine.legal_from(_square(target))
+            # Same order as the Python rules give, so both backends agree exactly
+            order = {sq: i for i, sq in enumerate(emptySquares + attacks)}
+            rank = lambda sq: order.get(sq, len(order))
+            return (sorted((_squareName(i) for i in quiet), key=rank),
+                    sorted((_squareName(i) for i in captures), key=rank))
         def safe(sq):
             temp = self.copy()
             temp.move(target, sq, False)

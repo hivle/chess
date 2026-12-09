@@ -1,0 +1,45 @@
+# Builds and tests the project on Linux and Windows on every push and pull request.
+# Results show as a check mark (or a red X) next to each commit on GitHub.
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install X11 headers (for the Linux GUI)
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev
+      - name: Build everything, warnings are errors
+        run: make WERROR=1
+      - name: Run tests
+        run: make test WERROR=1
+      - name: Run tests again with sanitizers (catch memory errors and undefined behavior)
+        run: make clean && make test SANITIZE=1
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW g++ and make
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc make
+      - name: Build everything, warnings are errors (statically linked so the .exe runs anywhere)
+        run: make WERROR=1 LDFLAGS=-static
+      - name: Run tests
+        run: make test WERROR=1 LDFLAGS=-static
+      - name: Save the Windows programs as a download
+        uses: actions/upload-artifact@v4
+        with:
+          name: chess-windows
+          path: |
+            chess.exe
+            chess-gui.exe

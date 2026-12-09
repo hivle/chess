@@ -1,7 +1,67 @@
-"""Simple chess AI using minimax with alpha-beta pruning."""
+"""The computer opponent.
+
+best_move() and analyse() use the C++ engine's search when game.backend() is
+'native' (iterative deepening with a time budget, transposition table, null
+move pruning - see native/search.cc). Otherwise they use the pure-Python
+minimax in this file, which is also what the browser version runs.
+Both judge positions with the same evaluation: _fast_evaluate here was ported
+to C++ number for number, and tests check they agree.
+"""
 
 import random
+import game
 from game import Board, WHITE, BLACK
+
+try:
+    import engine_native
+except ImportError:
+    engine_native = None
+
+# The difficulty dial: levels 1 (weakest) to 10.
+#   native: limits for the C++ search. max_depth = half-moves looked ahead,
+#     time_ms = thinking time per move, tie_margin = moves within this many
+#     centipawns (hundredths of a pawn) of the best count as equally good and
+#     one is picked at random - a big margin makes the low levels slip up.
+#   python: search depth for the Python AI (browser without the engine, or no library).
+# For scale: in 10-game matches against the old Python Hard, level 3 (2 half-moves)
+# scored 4.5-5.5, level 5 (4 half-moves) 9-1 and level 8 (1 second) 10-0.
+LEVELS = {
+    1:  dict(name='Easy',   python=1, native=dict(max_depth=1, tie_margin=200)),
+    2:  dict(name='Easy',   python=1, native=dict(max_depth=1, tie_margin=60)),
+    3:  dict(name='Easy',   python=1, native=dict(max_depth=2, tie_margin=30)),
+    4:  dict(name='Medium', python=2, native=dict(max_depth=3, tie_margin=15)),
+    5:  dict(name='Medium', python=2, native=dict(max_depth=4, tie_margin=10)),
+    6:  dict(name='Medium', python=2, native=dict(max_depth=64, time_ms=200, tie_margin=5)),
+    7:  dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=500, tie_margin=3)),
+    8:  dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=1000, tie_margin=3)),
+    9:  dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=2000, tie_margin=3)),
+    10: dict(name='Hard',   python=3, native=dict(max_depth=64, time_ms=4000, tie_margin=3)),
+}
+MIN_LEVEL, MAX_LEVEL, DEFAULT_LEVEL = 1, 10, 4
+# The three old settings (Easy / Medium / Hard = depth 1 / 2 / 3) as dial levels
+LEVEL_FOR_DEPTH = {1: 2, 2: 5, 3: 8}
+NATIVE_LEVELS = {depth: LEVELS[level]['native'] for depth, level in LEVEL_FOR_DEPTH.items()}
+
+
+def level_name(level: int) -> str:
+    """'Easy', 'Medium' or 'Hard' for a dial level."""
+    return LEVELS[max(MIN_LEVEL, min(MAX_LEVEL, level))]['name']
+
+
+def native_limits(level: int) -> dict:
+    """The C++ search limits for a dial level."""
+    return dict(LEVELS[max(MIN_LEVEL, min(MAX_LEVEL, level))]['native'])
+
+
+class AIMove(tuple):
+    """A (start, end) move that also remembers the promotion piece the AI
+    chose ('Q' unless it wants a knight, rook or bishop)."""
+    promotion = 'Q'
+
+    def __new__(cls, start, end, promotion='Q'):
+        move = super().__new__(cls, (start, end))
+        move.promotion = promotion
+        return move
 
 # Piece values for evaluation
 PIECE_VALUES = {
@@ -414,26 +474,93 @@ def minimax(board: Board, depth: int, alpha: float, beta: float, maximizing: boo
     return bestScore, best
 
 
+def native_game(board: Board, moves=None):
+    """The position as a C++ engine game, or None if the engine isn't in use
+    or can't load it.
+
+    moves: the game so far as (start, end, promotion) from the normal starting
+    position (default: board.moveLog). When replaying them reaches this exact
+    position, the engine knows the game's history and so sees repetition draws;
+    otherwise it is just given the position.
+    """
+    if game.backend() != 'native' or engine_native is None:
+        return None
+    if moves is None:
+        moves = [(s, e, promo) for s, e, _, promo in board.moveLog]
+    cells = ''.join(' ' if c in ('0', 'X') else c for row in board.board for c in row)
+    if moves:
+        g = engine_native.Game()
+        if all(g.move(engine_native.square_index(s), engine_native.square_index(e), promo)
+               for s, e, promo in moves) \
+                and g.board() == cells and g.white_to_move() == board.state["whiteTurn"]:
+            return g
+    g = engine_native.Game()
+    return g if g.set_fen(board.toFEN()) else None
+
+
 def best_move(board: Board, depth: int = 3, randomize: bool = True,
-              history: list[str] | None = None) -> tuple[str, str] | None:
-    """Find the best move for the current side using minimax.
+              history: list[str] | None = None, moves=None, level: int | None = None) -> tuple[str, str] | None:
+    """Find the best move for the side to move.
 
     Args:
         board: Current board state.
-        depth: Search depth (higher = stronger but slower). Default 3.
+        level: Difficulty on the dial, 1-10 (see LEVELS). When given, `depth`
+            is ignored.
+        depth: The older three-step difficulty: 1 = Easy, 2 = Medium, 3 = Hard.
+            For the Python AI it is the number of half-moves searched; the C++
+            engine maps it to dial levels 2, 5 and 8.
         randomize: pick randomly among equally good moves, for variety.
-        history: position keys from the game so far (Board.positions), so the
-            AI knows about repetitions. Defaults to board.positions; pass it
-            explicitly when searching a Board.copy(), which has none.
+        history: (Python AI) position keys from the game so far
+            (Board.positions), so the AI knows about repetitions. Defaults to
+            board.positions; pass it when searching a Board.copy(), which has none.
+        moves: (C++ engine) the game so far as (start, end, promotion), for the
+            same purpose. Defaults to board.moveLog.
 
     Returns:
-        (start, end) tuple, or None if no legal moves.
+        (start, end), or None if there is no legal move. With the C++ engine it
+        is an AIMove, whose .promotion says which piece a promoting pawn becomes.
     """
+    if level is not None:
+        level = max(MIN_LEVEL, min(MAX_LEVEL, level))
+        depth = LEVELS[level]['python']
+    g = native_game(board, moves)
+    if g is not None:
+        if level is not None:
+            limits = native_limits(level)
+        else:
+            limits = dict(NATIVE_LEVELS.get(depth) or dict(max_depth=max(1, depth * 2), tie_margin=0))
+        if not randomize:
+            limits['tie_margin'] = 0
+        found = g.search(seed=random.getrandbits(32) if randomize else 0, **limits)
+        if not found.found:
+            return None
+        return AIMove(engine_native.square_name(found.start), engine_native.square_name(found.end),
+                      found.promotion_letter)
+    return python_best_move(board, depth, randomize, history)
+
+
+def python_best_move(board: Board, depth: int = 3, randomize: bool = True,
+                     history: list[str] | None = None) -> tuple[str, str] | None:
+    """best_move with the pure-Python search (depth = half-moves searched)."""
     maximizing = board.state["whiteTurn"]
     seen = set(board.positions if history is None else history)
     score, move = minimax(board, depth, float('-inf'), float('inf'), maximizing,
                           shuffle=randomize, seen=seen)
     return move
+
+
+def analyse(board: Board, depth: int, engine=None) -> tuple[float, tuple[str, str] | None]:
+    """(score, best move) for the position, searched `depth` half-moves deep.
+    The score is in centipawns from White's side; the move is None when the
+    game is over. engine: a C++ game already set to this position (see
+    native_game), to save setting one up."""
+    g = engine if engine is not None else native_game(board)
+    if g is not None:
+        found = g.search(max_depth=max(1, depth))
+        best = AIMove(engine_native.square_name(found.start), engine_native.square_name(found.end),
+                      found.promotion_letter) if found.found else None
+        return found.score, best
+    return minimax(board.copy(), depth, float('-inf'), float('inf'), board.state["whiteTurn"])
 
 
 def accepts_draw(board: Board, ai_is_white: bool) -> bool:

@@ -34,8 +34,16 @@ jobs:
       - name: Install
         run: python -m pip install pygbag==0.9.3 pygame pytest
 
+      # The browser can't load the desktop engine library, so the tests here run
+      # on the Python rules and AI - which is also what the page falls back to.
       - name: Test
         run: python -m pytest tests -q
+        env:
+          CHESS_BACKEND: python
+
+      # Compiles the C++ engine to WebAssembly (build_web.py uses em++ when it's there)
+      - name: Install Emscripten (C++ to WebAssembly compiler)
+        uses: mymindstorm/setup-emsdk@v14
 
       - name: Build web version
         run: python build_web.py
@@ -45,6 +53,13 @@ jobs:
           ls -la build_web/site
           test -f build_web/site/index.html
           ls build_web/site/chess_*.apk   # versioned game file, so browsers fetch the new one
+          # the engine: WebAssembly module, its loader, the worker and the page bridge
+          ls build_web/site/chess_engine_*.wasm build_web/site/chess_engine_worker_*.js
+          grep -q 'chess_engine_bridge_' build_web/site/index.html
+
+      # Run the WebAssembly engine once (in Node, as a worker would) to prove it searches
+      - name: Check the WebAssembly engine works
+        run: node native/web/selftest.js build_web/site
 
       # A wrong address under this game shows the main site's "not found" page.
       - name: Add the not-found page

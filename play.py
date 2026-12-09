@@ -2,11 +2,16 @@
 """Chess with a pygame window: menu, AI opponent, clock, save/load."""
 import asyncio
 import os
+import random
 import sys
 import threading
 from game import Board
-from ai import best_move, accepts_draw
-from review import review_moves, iter_review, accuracy, summary, eval_text, win_percent, COLOURS, LABELS
+import math
+import ai
+import engine_web
+from ai import best_move, accepts_draw, AIMove, NATIVE_LEVELS
+from review import (review_moves, iter_review, iter_review_remote, accuracy, summary, eval_text,
+                    win_percent, COLOURS, LABELS)
 import savegames as sg
 os.environ.setdefault('PYGAME_HIDE_SUPPORT_PROMPT', '1')  # no "Hello from pygame" line
 # Import pygame's parts by name: "from pygame import *" leaves some of them
@@ -36,7 +41,6 @@ elif sys.platform == 'darwin':
 else:
     SAVE_DIR = os.path.dirname(sys.executable)
 CLOCK_CHOICES = [None, 5 * 60, 10 * 60]  # seconds per side; None = no clock
-AI_NAMES = {1: 'Easy', 2: 'Medium', 3: 'Hard'}
 
 
 def load_images(path_to_directory):
@@ -131,7 +135,9 @@ class play:
         self.flip = flip
         self.m = True            # True while the menu is showing
         self.side = side         # the colour you play (shown at the bottom)
-        self.ai_depth = ai_depth  # 0 = no AI, 1-3 = AI difficulty
+        # The computer opponent: on or off, and its level on the dial (1-10)
+        self.ai_level = ai.DEFAULT_LEVEL
+        self.ai_depth = ai_depth  # 0 = no AI; 1-3 = the older Easy/Medium/Hard (sets the level)
         self.running = True
         self.rawImages = load_images(os.path.join(HERE, 'style', 'pixle'))
         self.fontPath = os.path.join(HERE, 'Fonts', 'ka1.ttf')
@@ -163,6 +169,7 @@ class play:
         self.aiStartedToken = None
         self.aiResults = {}
         self.searchMs = 0  # browser: AI thinking time already charged to its clock
+        self.aiRemote = None  # browser: (token, handle) of a search running in the Web Worker
         self.caption = None
 
         # Game review: the moves under review, their grades (filled in by a
@@ -308,6 +315,21 @@ class play:
     # ── AI ────────────────────────────────────────────────────────────────
 
     @property
+    def ai_depth(self) -> int:
+        """0 when there is no computer opponent; otherwise 1, 2 or 3 for an
+        Easy, Medium or Hard level (the dial's exact level is ai_level)."""
+        return ai.LEVELS[self.ai_level]['python'] if self.aiOn else 0
+
+    @ai_depth.setter
+    def ai_depth(self, depth: int):
+        self.aiOn = depth > 0
+        if depth > 0 and ai.LEVELS[self.ai_level]['python'] != depth:
+            self.ai_level = ai.LEVEL_FOR_DEPTH.get(depth, ai.DEFAULT_LEVEL)
+
+    def setLevel(self, level: int):
+        self.ai_level = max(ai.MIN_LEVEL, min(ai.MAX_LEVEL, int(level)))
+
+    @property
     def whiteTurn(self):
         """Single source of truth for whose turn it is."""
         return self.new.state["whiteTurn"]
@@ -315,21 +337,28 @@ class play:
     def aiThinking(self) -> bool:
         return self.aiStartedToken == self.aiToken and self.aiToken not in self.aiResults
 
-    def _aiWorker(self, board, history, token):
-        self.aiResults[token] = best_move(board, self.ai_depth, history=history)
+    def _moveList(self):
+        """The game so far as (start, end, promotion), for the C++ engine."""
+        return [(s, e, promo) for s, e, _, promo in self.new.moveLog]
+
+    def _aiWorker(self, board, history, moves, token):
+        self.aiResults[token] = best_move(board, level=self.ai_level, history=history, moves=moves)
 
     def updateAI(self, side: bool):
         """Start the AI on its turn, and play its move once the search is done.
-        The search runs in a thread so the window keeps responding. In the
-        browser (no threads) it runs on the next frame instead, so the
-        player's move and "AI thinking..." are on screen first."""
+        On the desktop the search runs in a thread so the window keeps
+        responding. In the browser there are no threads: the C++ engine runs
+        in a Web Worker and is asked each frame whether it has answered; if
+        the page has no engine, the Python AI searches on the next frame
+        (after the player's move and "AI thinking..." are on screen)."""
         if self.ai_depth == 0 or self.whiteTurn == side:
             return
         if self.aiToken in self.aiResults:
             move = self.aiResults.pop(self.aiToken)
             self.aiResults.clear()  # drop stale results from cancelled searches
             if move:
-                self.new.move(move[0], move[1])
+                # The C++ engine may choose to promote to something other than a queen
+                self.new.move(move[0], move[1], promotion=getattr(move, 'promotion', 'Q'))
             self.aiToken += 1
         elif self.aiStartedToken != self.aiToken:
             self.aiStartedToken = self.aiToken
@@ -337,14 +366,29 @@ class play:
             # pass the game's positions so the AI knows about repetitions
             if THREADS:
                 threading.Thread(target=self._aiWorker,
-                                 args=(self.new.copy(), list(self.new.positions), self.aiToken),
+                                 args=(self.new.copy(), list(self.new.positions),
+                                       self._moveList(), self.aiToken),
                                  daemon=True).start()
+            elif engine_web.ready():
+                handle = engine_web.request(self._moveList(), self.new.toFEN(),
+                                            seed=random.getrandbits(32), **ai.native_limits(self.ai_level))
+                self.aiRemote = (self.aiToken, handle) if handle is not None else None
+        elif not THREADS and self.aiRemote and self.aiRemote[0] == self.aiToken:
+            # Waiting for the Web Worker; frames (and the AI's clock) keep running
+            answer = engine_web.poll(self.aiRemote[1])
+            if answer is not None:
+                self.aiRemote = None
+                if answer.get('ok'):
+                    self.aiResults[self.aiToken] = (AIMove(answer['start'], answer['end'], answer['promotion'])
+                                                    if answer['start'] else None)
+                    self.updateAI(side)  # play it right away
+                # not ok: aiRemote is cleared, so the Python AI takes over next frame
         elif not THREADS:
             # The whole search happens inside this frame. Charge it to the AI's
             # clock now, while it's still the AI's turn; otherwise the next
             # frame's long dt would come off the player's clock instead.
             started = time.get_ticks()
-            self._aiWorker(self.new.copy(), list(self.new.positions), self.aiToken)
+            self._aiWorker(self.new.copy(), list(self.new.positions), self._moveList(), self.aiToken)
             spent = time.get_ticks() - started
             self.tickClock(spent)
             self.searchMs += spent
@@ -353,6 +397,7 @@ class play:
 
     def cancelAI(self):
         self.aiToken += 1
+        self.aiRemote = None  # a late answer from the worker is simply never asked for
 
     def _isAITurn(self, side: bool) -> bool:
         return self.ai_depth > 0 and self.whiteTurn != side
@@ -450,8 +495,8 @@ class play:
     def _playerNames(self):
         if self.ai_depth == 0:
             return "White", "Black"
-        ai = f"Computer ({AI_NAMES.get(self.ai_depth, self.ai_depth)})"
-        return ("Player", ai) if self.side else (ai, "Player")
+        computer = f"Computer (level {self.ai_level})"
+        return ("Player", computer) if self.side else (computer, "Player")
 
     def save(self):
         """Save this game. The first save makes a new file in the saved-games
@@ -461,7 +506,8 @@ class play:
         limit = CLOCK_CHOICES[self.clockSetting] if clocks[0] is not None else None
         try:
             self.saveFile = sg.save_game(SAVE_DIR, self.new, self.saveFile, self.forcedResult,
-                                         white, black, self.ai_depth, self.side, limit, clocks)
+                                         white, black, self.ai_depth, self.side, limit, clocks,
+                                         level=self.ai_level)
             self.toast("Game saved")
         except OSError as e:
             self.toast(f"Couldn't save: {e.strerror}")
@@ -486,6 +532,8 @@ class play:
             self.toast(f"Couldn't load: {e}", 4000)
             return
         self.ai_depth, self.side = info.mode, info.playerWhite
+        if info.level:
+            self.setLevel(info.level)
         if info.timeControl in CLOCK_CHOICES:
             self.clockSetting = CLOCK_CHOICES.index(info.timeControl)
         self.newGame()
@@ -794,7 +842,7 @@ class play:
                          (margin + 4, margin + title.get_height() + 4))
 
         # Main buttons, stacked up from the lower right corner
-        options = [("2 Player", 0), ("AI Easy", 1), ("AI Medium", 2), ("AI Hard", 3),
+        options = [("Play AI", 'ai'), ("2 Player", '2p'),
                    ("Saved Games", 'saves')] + ([] if WEB else [("Quit", -1)])
         lineH = self.text.get_height()
         gap = min(lineH * 13 // 10, (self.height - margin * 3 - title.get_height()) // len(options))
@@ -807,7 +855,7 @@ class play:
                 elif action == 'saves':
                     self.openSaves()
                 else:
-                    self.ai_depth = action
+                    self.aiOn = action == 'ai'   # at the level the dial shows
                     self.newGame()
                     self.m = False
             y += gap
@@ -818,11 +866,16 @@ class play:
                     (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock'),
                     ("Flip board: on" if self.flip else "Flip board: off", 'flip')]
         y = self.height - margin
+        mainButtons = list(self.menuButtons.values())
         for label, action in reversed(settings):
             text = self._renderText(label, (245, 235, 220))
             pad = text.get_height() // 2
             rect = Rect(margin, y - text.get_height() - pad * 2, text.get_width() + pad * 2,
                         text.get_height() + pad)
+            # A wide game-mode button (e.g. "Saved Games") can reach this far left:
+            # move the switch up until it's clear of it
+            while rect.y > 0 and rect.inflate(pad * 2, 0).collidelist(mainButtons) != -1:
+                rect.y -= 4
             hover = rect.collidepoint(mx, my)
             pill = Surface(rect.size, SRCALPHA)
             draw.rect(pill, (255, 205, 80, 70) if hover else (0, 0, 0, 110), pill.get_rect(),
@@ -839,6 +892,51 @@ class play:
                 else:
                     self.clockSetting = (self.clockSetting + 1) % len(CLOCK_CHOICES)
             y = rect.y - pad // 2
+        self._levelDial(margin, y, mx, my)
+
+    def _levelDial(self, left: int, bottom: int, mx: int, my: int):
+        """The AI difficulty dial: a knob with ten marks, 1 (bottom left) round
+        to 10 (bottom right). Click or drag around it to turn it; the mouse
+        wheel and the left/right arrow keys turn it a step."""
+        r = max(26, self.square * 11 // 20)
+        cx, cy = left + r + 6, bottom - r - 10
+        gold, pale, dark = (255, 205, 80), (245, 235, 220), (20, 13, 8)
+
+        def angle(level):  # 225 degrees (bottom left) clockwise round to -45 (bottom right)
+            return math.radians(225 - (level - 1) * 270 / (ai.MAX_LEVEL - 1))
+
+        rect = Rect(cx - r - 8, cy - r - 8, 2 * r + 16, 2 * r + 16)
+        self.menuButtons['AI level'] = rect
+        self.dialMarks = {}  # level -> point on the rim, for tests
+        hover = math.hypot(mx - cx, my - cy) <= r + 10
+        # Turn it: point at the mark nearest the mouse while the button is down
+        if hover and mouse.get_pressed()[0] and math.hypot(mx - cx, my - cy) > r * 0.25:
+            pointed = math.atan2(cy - my, mx - cx)
+            self.setLevel(min(range(ai.MIN_LEVEL, ai.MAX_LEVEL + 1),
+                              key=lambda lv: abs(math.atan2(math.sin(pointed - angle(lv)),
+                                                            math.cos(pointed - angle(lv))))))
+            self.click = False
+
+        disc = Surface((rect.w, rect.h), SRCALPHA)
+        draw.circle(disc, (0, 0, 0, 150), (rect.w // 2, rect.h // 2), r + 8)
+        self.screen.blit(disc, rect.topleft)
+        draw.circle(self.screen, (120, 85, 55) if hover else (95, 66, 45), (cx, cy), r * 7 // 10)
+        draw.circle(self.screen, dark, (cx, cy), r * 7 // 10, 2)
+        for level in range(ai.MIN_LEVEL, ai.MAX_LEVEL + 1):
+            a = angle(level)
+            x, y = cx + math.cos(a) * r, cy - math.sin(a) * r
+            self.dialMarks[level] = (round(x), round(y))
+            lit = level <= self.ai_level
+            draw.circle(self.screen, gold if lit else (110, 95, 80), (round(x), round(y)),
+                        max(3, r // 9) if level == self.ai_level else max(2, r // 13))
+        a = angle(self.ai_level)  # the pointer
+        draw.line(self.screen, gold, (cx, cy), (round(cx + math.cos(a) * r * 0.62), round(cy - math.sin(a) * r * 0.62)),
+                  max(3, r // 9))
+        draw.circle(self.screen, dark, (cx, cy), max(3, r // 8))
+
+        tx = rect.right + 6
+        self._shadowText(self.small, "AI level", (225, 205, 175), (tx, cy - self.medium.get_height()))
+        self._shadowText(self.medium, f"{self.ai_level} {ai.level_name(self.ai_level)}", pale, (tx, cy))
 
     # ── Board and selection ───────────────────────────────────────────────
 
@@ -1042,14 +1140,37 @@ class play:
                              kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
                              daemon=True).start()
         else:
-            self.reviewSteps = iter_review(moves)  # advanced one move per frame
+            # Advanced a step per frame: by the Web Worker's engine when the
+            # page has one, otherwise by the Python AI
+            self.reviewSteps = (iter_review_remote(moves, self._askEngine) if engine_web.ready()
+                                else iter_review(moves))
+
+    @staticmethod
+    def _askEngine(moves, fen, depth):
+        """Start a search in the Web Worker; returns a function that gives
+        None until the answer arrives, then (score, best move)."""
+        handle = engine_web.request(moves, fen, max_depth=depth)
+        if handle is None:
+            raise RuntimeError("the engine didn't take the request")
+
+        def answer():
+            reply = engine_web.poll(handle)
+            if reply is None:
+                return None
+            if not reply.get('ok'):
+                raise RuntimeError(reply.get('error', 'engine error'))
+            best = AIMove(reply['start'], reply['end'], reply['promotion']) if reply['start'] else None
+            return reply['score'], best
+        return answer
 
     def stepReviewAnalysis(self):
-        """Browser only: grade one more move this frame."""
+        """Browser only: move the analysis on a step this frame."""
         if self.reviewSteps is None:
             return
         try:
-            self.reviewResults.append(next(self.reviewSteps))
+            graded = next(self.reviewSteps)
+            if graded is not None:  # None = still waiting for the engine
+                self.reviewResults.append(graded)
         except StopIteration:
             self.reviewSteps = None
 
@@ -1178,8 +1299,9 @@ class play:
         def row(name, wText, bText, colour=(235, 220, 200), dot=None):
             if dot:
                 draw.circle(self.screen, dot, (x0 + pad, y + self.small.get_height() // 2), 5)
-            s = self.small.render(name, False, colour)
-            self.screen.blit(s, (x0 + pad + (14 if dot else 0), y))
+            if name:
+                s = self.small.render(name, False, colour)
+                self.screen.blit(s, (x0 + pad + (14 if dot else 0), y))
             for text, cx in ((wText, colW), (bText, colB)):
                 t = self.small.render(text, False, colour)
                 self.screen.blit(t, (cx - t.get_width() // 2, y))
@@ -1407,6 +1529,10 @@ class play:
                     self.continueSave(self._selectedSave())
                 elif e.key == K_DELETE:
                     self.deleteSave()
+            elif self.m and e.type == MOUSEWHEEL:
+                self.setLevel(self.ai_level + (1 if e.y > 0 else -1))
+            elif self.m and e.type == KEYDOWN and e.key in (K_LEFT, K_RIGHT):
+                self.setLevel(self.ai_level + (1 if e.key == K_RIGHT else -1))
             elif e.type == KEYDOWN and e.key in (K_q, K_ESCAPE):
                 self.goToMenu()
             elif e.type == KEYDOWN and self.reviewing:
@@ -1495,7 +1621,45 @@ async def main_async():
         pygame.quit()
 
 
+def selftest() -> int:
+    """`Chess --selftest`: check, without opening a window, that this build
+    finds its files and its C++ engine. Used by the build workflow on the
+    finished apps. Returns the exit code; details go to selftest.txt."""
+    import game
+    lines, ok = [], True
+
+    def check(name, passed, detail=''):
+        nonlocal ok
+        ok = ok and bool(passed)
+        lines.append(f"{'ok  ' if passed else 'FAIL'} {name} {detail}".rstrip())
+
+    check("sprite sheet", os.path.isfile(os.path.join(HERE, 'style', 'pixle', 'spritesheet.png')))
+    check("font", os.path.isfile(os.path.join(HERE, 'Fonts', 'ka1.ttf')))
+    native = game.engine_native
+    check("C++ engine loaded", game.backend() == 'native',
+          '' if game.backend() == 'native' else f"({native.load_error() if native else 'no ctypes'})")
+    if game.backend() == 'native':
+        check("engine library is inside the app", not getattr(sys, 'frozen', False)
+              or native.library_path().startswith(getattr(sys, '_MEIPASS', '?')), native.library_path())
+        check("perft(3) = 8902", native.Game().perft(3) == 8902)
+        board = Board()
+        board.move('e2', 'e4')
+        move = best_move(board, 2)
+        check("AI answers 1. e4", move is not None and board.move(move[0], move[1]), board.moveText())
+    text = '\n'.join(lines + ["SELFTEST " + ("PASSED" if ok else "FAILED")])
+    if sys.stdout:  # a windowed app on Windows has no console to print to
+        print(text)
+    try:
+        with open(os.path.join(SAVE_DIR if os.access(SAVE_DIR, os.W_OK) else os.getcwd(), 'selftest.txt'), 'w') as f:
+            f.write(text + '\n')
+    except OSError:
+        pass
+    return 0 if ok else 1
+
+
 def main():
+    if '--selftest' in sys.argv:
+        sys.exit(selftest())
     asyncio.run(main_async())
 
 

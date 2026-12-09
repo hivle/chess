@@ -34,11 +34,52 @@ jobs:
       - name: Install
         run: python -m pip install pygame pyinstaller pillow pytest
 
-      - name: Test
+      # The C++ engine (engine/ + native/) becomes a shared library the game loads.
+      # g++ is already on all three runners (MinGW-w64 on Windows, clang on macOS).
+      # --check loads the library into Python and runs a quick self-test.
+      - name: Build the C++ engine
+        run: python build_engine.py --check
+
+      - name: The engine's own tests
+        if: runner.os != 'Windows'   # needs make; the engine's own repo tests Windows
+        run: make -C engine test
+
+      - name: Test with the C++ engine
         run: python -m pytest tests -q
+        env:
+          CHESS_BACKEND: native
+
+      - name: Test with the Python fallback
+        run: python -m pytest tests -q
+        env:
+          CHESS_BACKEND: python
 
       - name: Build
         run: pyinstaller chess.spec --noconfirm
+
+      # Run each finished app once, without a window, to prove the engine is
+      # inside it and loads (exit code 1 and a FAIL line if not).
+      - name: Check the app finds its engine (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath dist/Chess.exe -ArgumentList '--selftest' -Wait -PassThru
+          Get-Content dist/selftest.txt
+          Remove-Item dist/selftest.txt
+          exit $app.ExitCode
+
+      - name: Check the app finds its engine (macOS)
+        if: runner.os == 'macOS'
+        run: dist/Chess.app/Contents/MacOS/Chess --selftest
+
+      - name: Check the app finds its engine (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dist/Chess --selftest
+          rm -f dist/selftest.txt
+        env:
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
 
       - name: Package (Windows)
         if: runner.os == 'Windows'

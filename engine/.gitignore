@@ -1,0 +1,7 @@
+*.o
+chess
+chess-gui
+main
+.vscode/
+.DS_Store
+tests
