@@ -1,6 +1,7 @@
 @echo off
 rem Double-click to play Chess on Windows.
-rem Needs Python 3 from python.org; installs pygame the first time.
+rem Needs Python 3 from python.org and a C++ compiler; installs pygame and
+rem builds the chess engine the first time. (Chess.exe needs none of this.)
 cd /d "%~dp0"
 set PYGAME_HIDE_SUPPORT_PROMPT=1
 
@@ -25,6 +26,13 @@ if errorlevel 1 (
         pause
         exit /b 1
     )
+)
+
+rem The game's C++ engine: compiled here the first time (needs a C++ compiler)
+%PY% -c "import engine_native, sys; sys.exit(0 if engine_native.available() else print(engine_native.load_error()) or 1)"
+if errorlevel 1 (
+    pause
+    exit /b 1
 )
 
 rem pythonw/pyw runs without leaving a console window open

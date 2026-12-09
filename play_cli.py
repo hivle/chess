@@ -2,6 +2,8 @@
 """Play chess in the terminal — no pygame required."""
 
 import os
+import sys
+import game
 from game import Board
 import ai
 from ai import best_move, accepts_draw
@@ -74,6 +76,8 @@ def printReview(board: Board):
 
 
 def main():
+    if not game.engine.available():
+        sys.exit(game.engine.load_error())
     print("=== Chess CLI ===")
     print(HELP + "\n")
 
@@ -87,7 +91,7 @@ def main():
         answer = input(f"AI level, 1 (easiest) to 10 (hardest) [{level}]: ").strip()
         if answer.isdigit():
             level = max(ai.MIN_LEVEL, min(ai.MAX_LEVEL, int(answer)))
-        ai_depth = ai.LEVELS[level]['python']
+        ai_depth = ai.LEVELS[level]['tier']
         print(f"  Level {level} ({ai.level_name(level)})")
         humanWhite = input("Play as (w)hite or (b)lack? [w]: ").strip().lower() != 'b'
 
@@ -135,6 +139,8 @@ def main():
             print(HELP)
         elif cmd == "moves":
             print("  " + (board.moveText() or "No moves yet."))
+            if ai.opening_name(board):
+                print("  Opening: " + ai.opening_name(board))
         elif cmd == "review":
             printReview(board)
         elif cmd == "undo":

@@ -1,6 +1,6 @@
 """Game review: grade every move of a game, like chess.com's Game Review.
 
-For each move, the AI searches the position before it to find the best move
+For each move, the engine searches the position before it to find the best move
 and its score, then scores the move that was actually played the same way the
 search scores each candidate (one level shallower). The difference, measured
 as lost winning chances, gives the move its label and an accuracy score.
@@ -9,16 +9,14 @@ The win% and accuracy formulas are the ones lichess publishes.
 """
 import math
 from dataclasses import dataclass
-import game
 import ai
 from game import Board
 
-REVIEW_DEPTH = 2         # Python AI: 2 half-moves + capture search, ~0.1-0.2s per move
-NATIVE_REVIEW_DEPTH = 5  # C++ engine: 5 half-moves in about the same time
+REVIEW_DEPTH = 5  # half-moves the engine looks ahead per move: a few milliseconds each
 
 
 def default_depth() -> int:
-    return NATIVE_REVIEW_DEPTH if game.backend() == 'native' else REVIEW_DEPTH
+    return REVIEW_DEPTH
 
 # (label, most winning-chance % the move may lose), best first.
 # "Best" means the engine's own choice (or no measurable loss).
@@ -92,28 +90,28 @@ def iter_review(moves, depth: int | None = None):
     background threads). depth: half-moves searched (default: default_depth())."""
     depth = default_depth() if depth is None else depth
     board = Board()
-    engine = ai.native_game(board)  # follows the game move by move, so it knows its history
+    position = ai.engine_game(board)  # follows the game move by move, so it knows its history
     for ply, (start, end, promotion) in enumerate(moves):
-        bestScore, best = ai.analyse(board, depth, engine)
+        bestScore, best = ai.analyse(board, depth, position)
 
         after = board.copy()
         after.move(start, end, False, promotion)
-        if engine is not None and not engine.move(ai.engine_native.square_index(start),
-                                                  ai.engine_native.square_index(end), promotion):
-            engine = None  # the engine won't play it (shouldn't happen): finish with the Python AI
-        playedScore, _ = ai.analyse(after, depth - 1, engine)
+        if position is not None and not position.move(ai.engine.square_index(start),
+                                                      ai.engine.square_index(end), promotion):
+            position = None  # shouldn't happen: carry on from the bare positions, without the history
+        playedScore, _ = ai.analyse(after, depth - 1, position)
 
         yield _grade(board, ply, (start, end, promotion), bestScore, best, playedScore)
         board.move(start, end, False, promotion)
 
 
-def iter_review_remote(moves, ask, depth: int = NATIVE_REVIEW_DEPTH):
+def iter_review_remote(moves, ask, depth: int = REVIEW_DEPTH):
     """iter_review for an engine that answers later (the browser's Web Worker).
 
     ask(movesSoFar, fen, depth) starts a search and returns a function that
     gives None until the answer is there, then (score, best move or None).
     Yields None while waiting and a MoveReview for each graded move. If the
-    engine fails (the function raises), the rest is graded by the Python AI.
+    worker fails (the function raises), the rest is searched on the page itself.
     """
     board = Board()
     remote = True
@@ -130,7 +128,7 @@ def iter_review_remote(moves, ask, depth: int = NATIVE_REVIEW_DEPTH):
                 return result
             except Exception:
                 remote = False
-        return ai.analyse(position, min(d, REVIEW_DEPTH))
+        return ai.analyse(position, d)
 
     for ply, move in enumerate(moves):
         start, end, promotion = move

@@ -20,7 +20,7 @@ extern "C" {
 #endif
 
 // Changes whenever a function or struct below changes; the Python loader checks it.
-#define CE_ABI_VERSION 1
+#define CE_ABI_VERSION 2
 
 typedef struct ce_game ce_game;  // one game: an engine Board plus what the search needs
 
@@ -74,13 +74,14 @@ typedef struct {
     long long max_nodes;  // and after this many positions; 0 = no limit
     int tie_margin;    // root moves within this many centipawns of the best count as equal
     unsigned seed;     // picks among equal moves; the same seed gives the same move
+    int use_book;      // 1 = in a known opening, play a move from the book (native/book.h) without searching
 } ce_limits;
 
 typedef struct {
     int from, to;      // the chosen move, or -1 if the side to move has none
     int promotion;     // 'q', 'r', 'b', 'n', or 0 when the move isn't a promotion
     int score;         // centipawns from White's side; beyond +-90000 means forced mate
-    int depth;         // deepest search that finished
+    int depth;         // deepest search that finished; 0 = the move came from the opening book
     long long nodes;   // positions searched
     int time_ms;       // time used
     int equal_moves;   // how many root moves were within tie_margin of the best
@@ -89,6 +90,13 @@ typedef struct {
 // Searches the current position (the game's earlier moves count for repetition
 // draws). The game itself is not changed. Returns 1 if a move was found.
 CE_API int ce_search(ce_game* g, const ce_limits* limits, ce_search_result* out);
+// The name of the opening this game has followed, e.g. "Sicilian Defence, Najdorf"
+// (with a terminating 0). Returns its length; 0 if the game isn't a known opening,
+// -1 if `capacity` is too small.
+CE_API int ce_opening_name(const ce_game* g, char* out, int capacity);
+// How many opening lines the book holds.
+CE_API int ce_book_lines(void);
+
 // Makes a running ce_search on this game return as soon as it can (call from another thread).
 CE_API void ce_stop(ce_game* g);
 

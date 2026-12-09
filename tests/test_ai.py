@@ -1,6 +1,6 @@
 import time
 from game import Board
-from ai import evaluate, best_move, get_all_moves, minimax
+from ai import evaluate, best_move, analyse
 
 
 def setup_board(pieces: dict[str, str]) -> Board:
@@ -44,13 +44,18 @@ class TestEvaluation:
 
     def test_checkmate_white_wins(self):
         b = play_moves(['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6', 'h5f7'])
-        score = evaluate(b)
-        assert score > 90000, f"Scholar's mate should be huge positive, got {score}"
+        score, move = analyse(b, 1)
+        assert score > 90000 and move is None, f"Scholar's mate should be huge positive, got {score}"
 
     def test_checkmate_black_wins(self):
         b = play_moves(['f2f3', 'e7e5', 'g2g4', 'd8h4'])
-        score = evaluate(b)
-        assert score < -90000, f"Fool's mate should be huge negative, got {score}"
+        score, move = analyse(b, 1)
+        assert score < -90000 and move is None, f"Fool's mate should be huge negative, got {score}"
+
+    def test_mate_in_one_is_seen(self):
+        b = play_moves(['e2e4', 'e7e5', 'f1c4', 'b8c6', 'd1h5', 'g8f6'])
+        score, move = analyse(b, 2)
+        assert score > 90000 and move == ('h5', 'f7')
 
     def test_center_bonus(self):
         # (plus a pawn, since K+N v K is a dead draw and scores 0 either way)
@@ -63,23 +68,15 @@ class TestEvaluation:
 
 class TestMoveGeneration:
     def test_initial_white_moves(self):
-        b = Board()
-        moves = get_all_moves(b, True)
         # 16 pawn moves (8 single + 8 double) + 4 knight moves
-        assert len(moves) == 20, f"Expected 20 initial white moves, got {len(moves)}"
+        assert len(Board().legalMoves()) == 20
 
     def test_initial_black_moves(self):
-        b = Board()
-        moves = get_all_moves(b, False)
-        assert len(moves) == 20, f"Expected 20 initial black moves, got {len(moves)}"
+        assert len(play_moves(['e2e4']).legalMoves()) == 20
 
     def test_no_moves_in_mate(self):
         b = play_moves(['f2f3', 'e7e5', 'g2g4', 'd8h4'])
-        moves = get_all_moves(b, True)
-        # White has moves, but none are legal (all leave king in check)
-        # get_all_moves returns pseudo-legal, so there will be moves
-        # but best_move should handle this
-        assert len(moves) > 0  # pseudo-legal moves exist
+        assert b.legalMoves() == []
 
 
 # ── Best Move Tests ──────────────────────────────────────────────────────
@@ -153,40 +150,29 @@ class TestBestMove:
         assert elapsed < 10.0, f"Depth 2 too slow: {elapsed:.2f}s"
 
 
-# ── Minimax Tests ────────────────────────────────────────────────────────
+# ── Search Tests ─────────────────────────────────────────────────────────
 
-class TestMinimax:
-    def test_maximizing_prefers_higher_score(self):
-        """White (maximizing) should prefer positions with higher scores."""
-        b = setup_board({
-            'e1': 'K', 'e8': 'k',
-            'a2': 'P',  # white pawn can push
-        })
-        score, move = minimax(b, 1, float('-inf'), float('inf'), True)
-        assert move is not None
+class TestSearch:
+    def test_white_finds_a_move(self):
+        b = setup_board({'e1': 'K', 'e8': 'k', 'a2': 'P'})
+        score, move = analyse(b, 1)
+        assert move is not None and score > 0
 
-    def test_minimizing_prefers_lower_score(self):
-        """Black (minimizing) should prefer positions with lower scores."""
-        b = setup_board({
-            'e1': 'K', 'e8': 'k',
-            'a7': 'p',  # black pawn can push
-        })
+    def test_black_finds_a_move(self):
+        b = setup_board({'e1': 'K', 'e8': 'k', 'a7': 'p'})
         b.state["whiteTurn"] = False
-        score, move = minimax(b, 1, float('-inf'), float('inf'), False)
-        assert move is not None
+        score, move = analyse(b, 1)
+        assert move is not None and score < 0
 
-    def test_alpha_beta_pruning_same_result(self):
-        """Alpha-beta should give same result as full search at low depth."""
-        b = setup_board({
-            'e1': 'K', 'e8': 'k',
-            'd4': 'N', 'e6': 'q',
-        })
-        # Full search (no pruning possible at depth 1)
-        score1, move1 = minimax(b, 1, float('-inf'), float('inf'), True)
-        # The result should be deterministic
-        score2, move2 = minimax(b, 1, float('-inf'), float('inf'), True)
-        assert score1 == score2
-        assert move1 == move2
+    def test_same_search_same_answer(self):
+        b = setup_board({'e1': 'K', 'e8': 'k', 'd4': 'N', 'e6': 'q'})
+        assert analyse(b, 3) == analyse(b, 3)
+
+    def test_position_without_kings_has_no_answer(self):
+        b = setup_board({'d4': 'N', 'e6': 'q'})
+        assert analyse(b, 2) == (0, None)
+        assert best_move(b) is None
+        assert evaluate(b) == 0
 
 
 # ── AI Game Simulation Tests ─────────────────────────────────────────────
@@ -246,8 +232,7 @@ class TestQuiescence:
         assert best_move(b, depth=1) == ('d1', 'd6')
 
     def test_dead_draw_scores_zero(self):
-        from ai import _fast_evaluate
-        assert _fast_evaluate(setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N'})) == 0
+        assert evaluate(setup_board({'e1': 'K', 'e8': 'k', 'b1': 'N'})) == 0
 
 
 class TestVariety:
@@ -275,42 +260,33 @@ class TestDrawAwareness:
             b.move(*mv)
             assert not b.gameDraw, f"AI walked into a repetition: {b.moveText()}"
 
-    def test_repeat_scores_as_draw(self):
-        from ai import minimax
-        b = self._winning()
-        b.move('d4', 'd5'); b.move('a8', 'b8')
-        seen = set(b.positions)
-        # Qd4 would recreate the position after White's first move... scored 0
-        b.move('d5', 'd4'); b.move('b8', 'a8')
-        assert b.positionKey() in seen
-
     def test_fifty_move_limit_is_draw_for_search(self):
         b = self._winning()
         b.state["repeatedMoves"] = 99   # next quiet move ends the game as a draw
         b.board[6][7] = '0'              # no pawn moves to reset the counter
-        score, _ = minimax(b, 1, float('-inf'), float('inf'), True, seen=set(b.positions))
-        assert score == 0  # every move hits the 50-move draw, captures aside
+        score, _ = analyse(b, 1)
+        assert score == 0  # every move hits the 50-move draw
 
 
 class TestEvaluationTerms:
     def test_initial_position_symmetric(self):
-        from ai import _fast_evaluate
-        assert _fast_evaluate(Board()) == 0
+        assert evaluate(Board()) == 0
 
     def test_doubled_pawns_penalised(self):
-        from ai import _fast_evaluate
         good = setup_board({'e1': 'K', 'e8': 'k', 'd2': 'P', 'e2': 'P', 'd7': 'p', 'e7': 'p'})
         bad = setup_board({'e1': 'K', 'e8': 'k', 'd2': 'P', 'd3': 'P', 'd7': 'p', 'e7': 'p'})
-        assert _fast_evaluate(bad) < _fast_evaluate(good)
+        assert evaluate(bad) < evaluate(good)
 
     def test_passed_pawn_rewarded(self):
-        from ai import _pawnStructure
-        # White pawn on a5 (row 3, col 0); an enemy pawn on b7 can still stop it
-        blocked = _pawnStructure([(3, 0)], [(1, 1)], True)
-        passed = _pawnStructure([(3, 0)], [(1, 5)], True)   # enemy pawn far away on f7
-        assert passed > blocked
+        # White pawn on a5; an enemy pawn on b7 can still stop it, one on f7 can't
+        blocked = setup_board({'e1': 'K', 'e8': 'k', 'a5': 'P', 'b7': 'p'})
+        passed = setup_board({'e1': 'K', 'e8': 'k', 'a5': 'P', 'f7': 'p'})
+        assert evaluate(passed) > evaluate(blocked)
 
     def test_passed_pawn_bonus_grows_as_it_advances(self):
-        from ai import _pawnStructure
-        assert _pawnStructure([(1, 0)], [], True) > _pawnStructure([(4, 0)], [], True)
-        assert _pawnStructure([(6, 0)], [], False) > _pawnStructure([(3, 0)], [], False)
+        near = setup_board({'e1': 'K', 'e8': 'k', 'a7': 'P', 'h7': 'p'})
+        far = setup_board({'e1': 'K', 'e8': 'k', 'a4': 'P', 'h7': 'p'})
+        assert evaluate(near) > evaluate(far)
+        near = setup_board({'e1': 'K', 'e8': 'k', 'a2': 'p', 'h2': 'P'})
+        far = setup_board({'e1': 'K', 'e8': 'k', 'a5': 'p', 'h2': 'P'})
+        assert evaluate(near) < evaluate(far)

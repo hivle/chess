@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess (lite)</title>
+<meta name="description" content="Play chess against a C++ engine in your browser. Loads in a moment.">
+<link rel="icon" href="../favicon.png">
+<link rel="stylesheet" href="style.css?v=dev">
+</head>
+<body>
+<main>
+  <header>
+    <h1>Chess <span>lite</span></h1>
+    <a href="../">Full version (saved games, clocks, Game Review)</a>
+  </header>
+
+  <div class="layout">
+    <div class="board-wrap">
+      <div id="board" class="board" role="grid" aria-label="Chess board"></div>
+      <div id="promotion" class="promotion" hidden></div>
+    </div>
+
+    <aside>
+      <p id="status" class="status" role="status" aria-live="polite">Loading the engine…</p>
+      <p id="opening" class="opening"></p>
+
+      <div class="row">
+        <button id="new-ai" type="button">New game vs computer</button>
+        <button id="new-two" type="button">New 2-player game</button>
+      </div>
+
+      <label class="field">
+        <span>Computer level: <strong id="level-text">4 Medium</strong></span>
+        <input id="level" type="range" min="1" max="10" value="4">
+      </label>
+
+      <label class="field inline">
+        <span>You play</span>
+        <select id="side">
+          <option value="white">White</option>
+          <option value="black">Black</option>
+        </select>
+      </label>
+
+      <div class="row">
+        <button id="undo" type="button" title="Left arrow">Undo</button>
+        <button id="redo" type="button" title="Right arrow">Redo</button>
+        <button id="flip" type="button" title="F">Flip board</button>
+        <button id="sound" type="button" aria-pressed="true">Sound: on</button>
+      </div>
+
+      <ol id="moves" class="moves" aria-label="Moves"></ol>
+    </aside>
+  </div>
+
+  <footer>
+    The rules and the computer player are one small C++ engine, compiled to WebAssembly.
+    <a href="https://github.com/hivle/chess">Source</a>
+  </footer>
+</main>
+
+<script src="config.js?v=dev"></script>
+<script src="../chess_engine.js"></script>
+<script src="../chess_engine_api.js"></script>
+<script src="chess.js?v=dev"></script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Double-click (or run ./chess.sh) to play Chess on macOS or Linux.
-# Needs Python 3; installs pygame the first time.
+# Needs Python 3 and a C++ compiler; installs pygame and builds the chess
+# engine the first time. (The ready-made apps need none of this.)
 # Linux: ./chess.sh --install adds Chess to your applications menu.
 cd "$(dirname "$0")" || exit 1
 HERE="$(pwd)"
@@ -43,6 +44,12 @@ if ! python3 -c "import pygame" 2>/dev/null; then
         fi
     fi
     PY=.venv/bin/python
+fi
+
+# The game's C++ engine: compiled here the first time (needs g++ or clang++)
+if ! "$PY" -c "import engine_native, sys; sys.exit(0 if engine_native.available() else print(engine_native.load_error()) or 1)"; then
+    echo "Linux: sudo apt install g++     macOS: xcode-select --install"
+    pause_exit
 fi
 
 exec "$PY" play.py

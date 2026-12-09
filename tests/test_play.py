@@ -501,14 +501,14 @@ class FakeWorker:
 def test_web_ai_asks_the_worker_and_keeps_drawing(web, monkeypatch):
     worker = FakeWorker([{'ok': True, 'start': 'e7', 'end': 'e5', 'promotion': 'Q', 'score': 0}])
     monkeypatch.setattr(play, 'engine_web', worker)
-    monkeypatch.setattr(play, 'best_move', lambda *a, **k: pytest.fail("the Python AI should not be used"))
+    monkeypatch.setattr(play, 'best_move', lambda *a, **k: pytest.fail("the search should go to the worker"))
     web.clockSetting = 1; web.ai_depth = 3; web.newGame()
     web.new.move('e2', 'e4')
     frames(web, 1, 16)
     assert len(worker.requests) == 1 and web.aiThinking()
     request = worker.requests[0]
     assert request['moves'] == [('e2', 'e4', 'Q')] and request['fen'].split()[1] == 'b'
-    assert request['limits']['time_ms'] == play.NATIVE_LEVELS[3]['time_ms']
+    assert request['limits']['time_ms'] == play.ai.level_limits(play.ai.LEVEL_FOR_DEPTH[3])['time_ms']
     frames(web, 2, 300)          # still waiting: frames go by and the AI's clock runs
     assert not web.whiteTurn and web.new.moveText() == '1. e4'
     frames(web, 2, 300)
@@ -517,13 +517,13 @@ def test_web_ai_asks_the_worker_and_keeps_drawing(web, monkeypatch):
     assert web.timeLeft[True] > 299.5
 
 
-def test_web_ai_falls_back_to_python_if_the_worker_fails(web, monkeypatch):
+def test_web_ai_searches_on_the_page_if_the_worker_fails(web, monkeypatch):
     worker = FakeWorker([{'ok': False, 'error': 'boom'}], polls_before_answer=1)
     monkeypatch.setattr(play, 'engine_web', worker)
     web.ai_depth = 1; web.newGame()
     web.new.move('e2', 'e4')
     frames(web, 6)
-    assert web.whiteTurn and len(web.new.moveLog) == 2   # the Python AI answered instead
+    assert web.whiteTurn and len(web.new.moveLog) == 2   # the page's own engine answered instead
 
 
 def test_web_undo_while_the_worker_thinks_drops_its_answer(web, monkeypatch):
@@ -605,8 +605,9 @@ def test_web_menu_switches_stay_clear_of_the_buttons(web):
         frames(web)
         names = ('Play AI', '2 Player', 'Saved Games')
         modes = [r for k, r in web.menuButtons.items() if k in names]
-        others = [r for k, r in web.menuButtons.items() if k not in names]   # 3 switches + the dial
-        assert len(others) == 4 and not any(a.colliderect(b) for a in others for b in modes), size
+        others = [r for k, r in web.menuButtons.items() if k not in names]   # 4 switches + the dial
+        assert len(others) == 5 and not any(a.colliderect(b) for a in others for b in modes), size
+        assert all(r.top >= 0 for r in others), size   # nothing pushed off the top
 
 
 # ── The AI difficulty dial ────────────────────────────────────────────
@@ -684,3 +685,80 @@ def test_saved_game_remembers_the_level(g):
     g.setLevel(1); g.ai_depth = 0
     g.load(path)
     assert g.aiOn and g.ai_level == 6
+
+
+# ── Sound effects ─────────────────────────────────────────────────────
+
+def test_each_kind_of_move_has_its_sound():
+    import ui_sound
+    kinds = {'e4': 'move', 'Nf3': 'move', 'exd5': 'capture', 'Nxe5': 'capture', 'O-O': 'castle',
+             'O-O-O': 'castle', 'e8=Q': 'promote', 'Qh5+': 'check', 'Qxf7#': 'check', 'bxa8=N+': 'check'}
+    assert {san: ui_sound.for_move(san) for san in kinds} == kinds
+    for name in ui_sound.NAMES:
+        assert os.path.isfile(os.path.join(play.HERE, 'sounds', name + '.ogg')), name
+
+
+def test_moves_make_sounds_and_mate_ends_with_the_end_sound(g):
+    g.ai_depth = 0; g.newGame(); g.m = False
+    frames(g)
+    assert g.sounds.played == []            # a fresh board is silent
+    click_square(g, 'f2'); click_square(g, 'f3')
+    assert g.sounds.played == ['move']
+    click_square(g, 'e7'); click_square(g, 'e5')
+    click_square(g, 'g2'); click_square(g, 'g4')
+    click_square(g, 'd8'); click_square(g, 'h4')
+    assert g.sounds.played == ['move', 'move', 'move', 'check', 'end']
+
+
+def test_undo_is_silent_and_redo_sounds_again(g):
+    from pygame import event, KEYDOWN, K_LEFT, K_RIGHT
+    g.ai_depth = 0; g.newGame(); g.m = False
+    frames(g)
+    click_square(g, 'e2'); click_square(g, 'e4')
+    click_square(g, 'd7'); click_square(g, 'd5')
+    click_square(g, 'e4'); click_square(g, 'd5')
+    assert g.sounds.played == ['move', 'move', 'capture']
+    event.post(event.Event(KEYDOWN, key=K_LEFT)); frames(g, 2)
+    assert g.sounds.played == ['move', 'move', 'capture']
+    event.post(event.Event(KEYDOWN, key=K_RIGHT)); frames(g, 2)
+    assert g.sounds.played == ['move', 'move', 'capture', 'capture']
+
+
+def test_sound_can_be_switched_off(g):
+    from pygame import event, KEYDOWN, K_m
+    g.goToMenu(); frames(g)
+    click(g, *g.menuButtons['Sound: on'].center)
+    assert not g.sounds.enabled and 'Sound: off' in g.menuButtons
+    g.ai_depth = 0; g.newGame(); g.m = False
+    frames(g)
+    click_square(g, 'e2'); click_square(g, 'e4')
+    assert g.sounds.played == []
+    event.post(event.Event(KEYDOWN, key=K_m)); frames(g)   # M switches it back on
+    click_square(g, 'e7'); click_square(g, 'e5')
+    assert g.sounds.enabled and g.sounds.played == ['move']
+
+
+def test_no_sound_device_is_not_an_error(g, monkeypatch):
+    import pygame
+    def broken(*a, **k):
+        raise pygame.error("no audio device")
+    monkeypatch.setattr(pygame.mixer, 'get_init', lambda: None)
+    monkeypatch.setattr(pygame.mixer, 'init', broken)
+    g.sounds._loaded = None
+    g.sounds.play('move')
+    assert g.sounds._loaded == {}
+
+
+# ── Opening names ─────────────────────────────────────────────────────
+
+def test_window_title_names_the_opening(g):
+    g.ai_depth = 0; g.newGame(); g.m = False
+    frames(g)
+    assert g.caption == "Chess"
+    click_square(g, 'e2'); click_square(g, 'e4')
+    click_square(g, 'c7'); click_square(g, 'c5')
+    assert g.caption == "Chess  |  Sicilian Defence  |  1. e4 c5"
+    click_square(g, 'a2'); click_square(g, 'a3')      # out of the book: the name stays
+    assert g.caption.startswith("Chess  |  Sicilian Defence  |  ")
+    g.undo(g.side); frames(g); g.undo(g.side); frames(g)
+    assert g.caption == "Chess  |  King's Pawn Opening  |  1. e4"

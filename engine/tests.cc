@@ -42,7 +42,52 @@ static void perftCheck(const std::string& name, Board& b, const std::vector<long
     }
 }
 
+// perft again, but through the fast interface a search uses (pseudoMoves + tryMove + revert).
+static long fastPerft(Board& b, int depth) {
+    if (depth == 0) return 1;
+    long nodes = 0;
+    Color side = b.sideToMove();
+    std::vector<posn> targets;
+    for (int r = 0; r < 8; r++) {
+        for (int c = 0; c < 8; c++) {
+            char piece = b.pieceAt(r, c);
+            bool mine = side == Color::White ? (piece >= 'A' && piece <= 'Z') : (piece >= 'a' && piece <= 'z');
+            if (!mine) continue;
+            posn from(r, c);
+            targets.clear();
+            b.pseudoMoves(from, targets);
+            for (const posn& to : targets) {
+                bool promotes = (piece == 'P' || piece == 'p') && (to.getRow() == 0 || to.getRow() == 7);
+                for (char promo : std::string(promotes ? "qrbn" : "q")) {
+                    if (!b.tryMove(from, to, promo)) continue;
+                    nodes += fastPerft(b, depth - 1);
+                    b.revert();
+                }
+            }
+        }
+    }
+    return nodes;
+}
+
 int main() {
+    std::cout << "Fast interface\n";
+    {
+        Board b;
+        std::string start = b.toFEN();
+        check("tryMove plays a legal move and revert takes it back",
+              b.tryMove(posn("e2"), posn("e4")) && b.sideToMove() == Color::Black && b.revert() && b.toFEN() == start);
+        b.passMove();
+        check("passMove gives the move to the other side", b.sideToMove() == Color::Black && b.pieceAt(6, 4) == 'P');
+        check("revert takes back a pass", b.revert() && b.toFEN() == start);
+        Board pinned;
+        pinned.loadFEN("4r1k1/8/8/8/8/8/4B3/4K3 w - - 0 1");
+        std::string fen = pinned.toFEN();
+        check("tryMove refuses a move that exposes the king, and changes nothing",
+              !pinned.tryMove(posn("e2"), posn("d3")) && pinned.toFEN() == fen && !pinned.revert());
+        check("tryMove does not touch result()", pinned.tryMove(posn("e1"), posn("d1")) &&
+              pinned.result() == GameResult::InProgress);
+    }
+
     std::cout << "Games\n";
     {
         Board b;
@@ -175,6 +220,12 @@ int main() {
         Board b;
         if (!b.loadFEN(pc.fen)) { check(std::string("load ") + pc.name, false); continue; }
         perftCheck(pc.name, b, pc.expected);
+        // The fast interface must count exactly the same move trees, and leave the board as it was
+        std::string before = b.toFEN();
+        int deepest = static_cast<int>(pc.expected.size());
+        long fast = fastPerft(b, deepest);
+        check(std::string("fast interface agrees on ") + pc.name + " depth " + std::to_string(deepest),
+              fast == pc.expected.back() && b.toFEN() == before);
     }
 
     std::cout << (failures ? "\nFAILED: " : "\nAll tests passed") << (failures ? std::to_string(failures) + " test(s)\n" : "\n");

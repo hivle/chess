@@ -324,6 +324,24 @@ void Board::updateResult() {
         gameResult = GameResult::Draw;
 }
 
+bool Board::tryMove(posn from, posn to, char promotion) {
+    Color mover = state.toMove;
+    history.push_back(state);
+    applyMove(state, from, to, lower(promotion));
+    if (kingInCheck(state.board, mover)) {  // illegal after all: put the position back
+        state = history.back();
+        history.pop_back();
+        return false;
+    }
+    return true;
+}
+
+void Board::passMove() {
+    history.push_back(state);
+    state.enPassant.reset();  // the chance to capture en passant lasts one move only
+    state.toMove = opponent(state.toMove);
+}
+
 bool Board::revert() {
     if (history.empty()) return false;
     state = history.back();

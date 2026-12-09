@@ -6,8 +6,8 @@ the game loads with ctypes:
     python build_engine.py --check  # also load it and run a quick self-test
 
 Needs a C++17 compiler: g++ or clang++ (on Windows, MinGW-w64 g++, e.g. from MSYS2).
-Set the CXX environment variable to choose one. Without the library the game
-still works: it falls back to the Python rules and AI.
+Set the CXX environment variable to choose one. The game needs this library;
+it runs this build by itself the first time if the library isn't there.
 """
 import os
 import shutil
@@ -16,7 +16,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, 'native', 'build')
-SOURCES = ['engine/chess.cc', 'engine/posn.cc', 'native/chess_capi.cc', 'native/search.cc']
+SOURCES = ['engine/chess.cc', 'engine/posn.cc', 'native/chess_capi.cc', 'native/search.cc', 'native/book.cc']
 
 
 def library_name() -> str:
@@ -32,11 +32,10 @@ def find_compiler() -> str:
         path = shutil.which(name)
         if path:
             return path
-    sys.exit("No C++ compiler found (tried $CXX, g++, clang++, c++). "
-             "Install one, or play without the engine: the game falls back to Python.")
+    sys.exit("no C++ compiler found (tried $CXX, g++, clang++, c++)")
 
 
-def build() -> str:
+def build(quiet: bool = False) -> str:
     os.makedirs(OUT_DIR, exist_ok=True)
     out = os.path.join(OUT_DIR, library_name())
     cmd = [find_compiler(), '-std=c++17', '-O2', '-Wall', '-Wextra', '-Wshadow',
@@ -49,9 +48,11 @@ def build() -> str:
     if os.environ.get('WERROR'):
         cmd.append('-Werror')
     cmd += [os.path.join(HERE, s) for s in SOURCES] + ['-o', out]
-    print(' '.join(cmd))
+    if not quiet:
+        print(' '.join(cmd))
     subprocess.run(cmd, check=True)
-    print(f"Built {out}")
+    if not quiet:
+        print(f"Built {out}")
     return out
 
 

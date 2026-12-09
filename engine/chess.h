@@ -60,12 +60,31 @@ public:
     // Used by the tests to check move generation against published totals.
     long perft(int depth);
 
+    // --- Fast interface, for programs that search ahead (a computer opponent) ---
+    // move() checks everything on every move, which is what a game needs. A search
+    // tries millions of moves and takes nearly all of them straight back, so these
+    // skip the bookkeeping: result() is not updated and repetitions are not counted.
+
+    // The whole position: board, side to move, castling rights, en passant square, clocks.
+    const State& position() const { return state; }
+
+    // Adds to `out` every square the piece on `from` could move to, ignoring whether
+    // its own king would be left in check. (Castling is fully checked already.)
+    void pseudoMoves(posn from, std::vector<posn>& out) const;
+
+    // Plays a move that came from pseudoMoves(). Returns false, changing nothing, if it
+    // leaves the mover's own king in check. Take it back with revert().
+    bool tryMove(posn from, posn to, char promotion = 'q');
+
+    // Hands the move to the other side without moving a piece (a "null move").
+    // The move counters are left alone. Take it back with revert().
+    void passMove();
+
 private:
     State state;
     std::vector<State> history;  // positions before each move, oldest first
     GameResult gameResult = GameResult::InProgress;
 
-    void pseudoMoves(posn from, std::vector<posn>& out) const;  // ignores whether the king is left in check
     void play(posn from, posn to, char promotion);              // apply a move and remember the old state
     void updateResult();
     bool hasLegalMove() const;
