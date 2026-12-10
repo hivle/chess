@@ -78,7 +78,10 @@ jobs:
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: Compress-Archive -Path dist/Chess.exe -DestinationPath ${{ matrix.file }}
+        run: |
+          Compress-Archive -Path dist/Chess.exe -DestinationPath ${{ matrix.file }}
+          # also offered as it is, for a download that runs without unzipping
+          Copy-Item dist/Chess.exe Chess-windows.exe
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -91,7 +94,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.file }}
-          path: ${{ matrix.file }}
+          path: |
+            ${{ matrix.file }}
+            Chess-windows.exe
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -106,6 +111,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: |
+            Chess-windows.exe
             Chess-windows.zip
             Chess-mac.zip
             Chess-linux.tar.gz
