@@ -279,7 +279,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
         self.cancelAI()
         self._clearSelection()
         self.gameEnded, self.gameOverText, self.forcedResult, self.checkedAt = False, None, None, None
-        limit = CLOCK_CHOICES[self.clockSetting]
+        limit = self.clockLimit()
         self.timeLeft = {True: limit, False: limit}
         self.clockAt = {0: dict(self.timeLeft)}
         self.lastMoves = 0
@@ -326,7 +326,7 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
             self.timeLeft = dict(saved)
         elif self.timeLeft[True] is not None:
             # Before the point a saved game was loaded: times unknown, so start fresh
-            limit = CLOCK_CHOICES[self.clockSetting]
+            limit = self.clockLimit()
             self.timeLeft = {True: limit, False: limit}
         self.cancelAI()
         self._clearSelection()
@@ -367,10 +367,24 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                   if p not in ('0', 'X', 'K', 'k') and p.isupper() == white]
         return any(p in ('P', 'R', 'Q') for p in pieces) or len(pieces) >= 2
 
+    def clockLimit(self):
+        """Seconds each side starts with on the chosen clock; None = no clock."""
+        choice = CLOCK_CHOICES[self.clockSetting]
+        return choice[0] if choice else None
+
+    def clockIncrement(self) -> int:
+        """Seconds added to a player's clock after each move they make."""
+        choice = CLOCK_CHOICES[self.clockSetting]
+        return choice[1] if choice else 0
+
     def tickClock(self, dt_ms: int):
         moves = len(self.new.moveLog)
-        if moves > self.lastMoves:  # a move was just played: remember both clocks
-            self.clockAt[moves] = dict(self.timeLeft)
+        if moves > self.lastMoves:  # a move was just played
+            increment = self.clockIncrement()
+            if increment and self.timeLeft[True] is not None and not self.gameEnded:
+                for ply in range(self.lastMoves + 1, moves + 1):
+                    self.timeLeft[ply % 2 == 1] += increment   # odd half-moves are White's
+            self.clockAt[moves] = dict(self.timeLeft)  # remember both clocks, for undo
         self.lastMoves = moves
         turn = self.whiteTurn
         if self.gameEnded or self.timeLeft[turn] is None:

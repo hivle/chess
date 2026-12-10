@@ -789,3 +789,80 @@ def test_undo_or_the_menu_mid_drag_leaves_nothing_stuck(g):
     g.m = False                              # back in the same game: the old drag must not drop now
     frames(g, 2)
     assert g.new.moveText() == ''
+
+
+# ── Clocks with an increment; the menu keeps still ────────────────────
+
+def test_clock_choices_and_their_labels():
+    from ui_common import CLOCK_CHOICES, clock_label
+    assert [clock_label(c) for c in CLOCK_CHOICES] == [
+        'Clock: off', 'Clock: 5 min', 'Clock: 10 min', 'Clock: 3 min +2', 'Clock: 5 min +3', 'Clock: 10 min +5']
+
+
+def test_increment_is_added_after_each_move(g):
+    g.ai_depth = 0
+    g.clockSetting = 4   # 5 minutes + 3 seconds a move
+    g.newGame(); g.m = False
+    frames(g, 10, 1000)                                  # White thinks for 10 seconds
+    click_square(g, 'e2'); click_square(g, 'e4')
+    frames(g, 1, 0)
+    assert 292.9 < g.timeLeft[True] < 293.1              # 300 - 10 + 3
+    assert g.timeLeft[False] == pytest.approx(300, abs=0.2)   # Black gets nothing for White's move
+    frames(g, 4, 1000)
+    click_square(g, 'e7'); click_square(g, 'e5')
+    frames(g, 1, 0)
+    assert 298.8 < g.timeLeft[False] < 299.2             # 300 - 4 + 3
+    assert 292.8 < g.timeLeft[True] < 293.1
+    # Undo puts the clocks back as they were when Black's turn began
+    g.undo(g.side); frames(g, 1, 0)
+    assert g.new.moveText() == '1. e4'
+    assert g.timeLeft[False] == pytest.approx(300, abs=0.2) and 292.8 < g.timeLeft[True] < 293.1
+    # and redo plays the move again, with its increment
+    g.redo(g.side); frames(g, 1, 0)
+    assert 298.8 < g.timeLeft[False] < 299.2
+
+
+def test_no_increment_on_a_plain_clock(g):
+    g.ai_depth = 0
+    g.clockSetting = 1   # 5 minutes
+    g.newGame(); g.m = False
+    click_square(g, 'e2'); click_square(g, 'e4')
+    frames(g, 1, 0)
+    assert g.timeLeft[True] <= 300
+
+
+def test_saved_game_remembers_its_increment(g):
+    g.ai_depth = 0
+    g.clockSetting = 5   # 10 minutes + 5
+    g.newGame(); g.m = False
+    click_square(g, 'e2'); click_square(g, 'e4')
+    frames(g, 1, 0)
+    g.save()
+    path = g.saveFile
+    g.clockSetting = 0
+    g.load(path)
+    assert g.clockSetting == 5 and g.clockIncrement() == 5 and g.timeLeft[True] > 600
+
+
+def test_menu_stays_still_when_a_switch_changes(g):
+    """Each switch says different things ("Flip board: on" / "off", six
+    clocks) of different widths. Changing one must not move the others."""
+    g.goToMenu()
+    for size in [(600, 637), (760, 760), (420, 560), (1000, 700)]:
+        g.resize(*size)
+        g.flip, g.side, g.clockSetting, g.sounds.enabled = False, True, 0, True
+        frames(g)
+
+        def tops():
+            frames(g)
+            return sorted(r.top for k, r in g.menuButtons.items()
+                          if k.split(':')[0] in ('Clock', 'Flip board', 'Sound') or k.startswith('Play as')) \
+                + [g.menuButtons['AI level'].top]
+        before = tops()
+        for change in (lambda: setattr(g, 'flip', True), lambda: setattr(g, 'side', False),
+                       lambda: setattr(g.sounds, 'enabled', False)):
+            change()
+            assert tops() == before, size
+        for clock in range(6):
+            g.clockSetting = clock
+            assert tops() == before, (size, clock)

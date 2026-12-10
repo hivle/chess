@@ -97,6 +97,16 @@ async function main() {
     return [x + a.square / 2, y + a.square / 2];
   }, name);
   const move = async (from, to) => { await clickAt(await square(from)); await clickAt(await square(to)); };
+  // Click the clock switch until it says `label` (it steps through six clocks)
+  const clockTo = async (label) => {
+    for (let i = 0; i < 8; i++) {
+      const names = await app(() => Object.keys(window.chessApp.menuButtons));
+      const now = names.find((n) => n.startsWith('Clock:'));
+      if (now === label) return;
+      await press('menuButtons', now);
+    }
+    throw new Error('the clock switch never said ' + label);
+  };
   // Dragging: press on a square and keep holding, carry the piece somewhere, let go
   const hold = async (from) => { await page.mouse.move(...(await square(from))); await page.mouse.down(); await wait(60); };
   const carry = async (point) => { await page.mouse.move(point[0], point[1], { steps: 4 }); await wait(60); };
@@ -140,6 +150,47 @@ async function main() {
   await key('ArrowLeft'); await key('ArrowLeft'); await key('ArrowLeft');
   await page.mouse.wheel(0, -100); await wait(90);
   check('arrow keys and the mouse wheel turn it too', (await state()).aiLevel === 4);
+
+  // --- The menu keeps still; clocks with an increment ---
+  const switchTops = () => app(() => {
+    const a = window.chessApp;
+    return Object.entries(a.menuButtons).filter(([k]) => /^(Clock|Flip board|Sound|Play as)/.test(k) || k === 'AI level')
+      .map(([, r]) => r.y).sort((x, y) => x - y).join(',');
+  });
+  const still = await switchTops();
+  const clockLabels = [];
+  let moved = false;
+  for (let i = 0; i < 6; i++) {
+    clockLabels.push(await app(() => Object.keys(window.chessApp.menuButtons).find((n) => n.startsWith('Clock:'))));
+    await press('menuButtons', clockLabels[i]);
+    if ((await switchTops()) !== still) moved = true;
+  }
+  check('six clocks, three with an increment', clockLabels.join(' | ')
+    === 'Clock: 5 min | Clock: 10 min | Clock: 3 min +2 | Clock: 5 min +3 | Clock: 10 min +5 | Clock: off', clockLabels.join(' | '));
+  await press('menuButtons', 'Flip board: off');
+  if ((await switchTops()) !== still) moved = true;
+  await press('menuButtons', 'Flip board: on');
+  check('the menu does not move when a switch changes', !moved && (await switchTops()) === still);
+  await clockTo('Clock: 5 min +3');
+  await press('menuButtons', '2 Player');
+  await wait(1100);
+  await move('e2', 'e4');
+  await wait(150);
+  let timed = await state();
+  check('a move adds the increment to your clock', timed.time[0] > 300.5 && timed.time[0] < 302.5 && timed.time[1] <= 300,
+    JSON.stringify(timed.time));
+  await key('s');
+  await key('q');
+  await clockTo('Clock: off');
+  await press('menuButtons', 'Saved Games');
+  await key('Enter');
+  timed = await state();
+  check('a saved game keeps its increment', timed.clock === 4 && (await app(() => window.chessApp.clockIncrement())) === 3,
+    JSON.stringify(timed));
+  await key('l'); await key('Delete'); await key('Delete'); await key('Escape');
+  await key('q');
+  await clockTo('Clock: 5 min');
+  await app(() => { window.chessApp.sounds.played.length = 0; });
 
   // --- A game against the computer, with a clock ---
   await press('menuButtons', 'Play AI');
@@ -203,7 +254,7 @@ async function main() {
   await key('Escape');
 
   // --- Two players: mate, promotion, flip board, draw ---
-  await press('menuButtons', 'Clock: 5 min'); await press('menuButtons', 'Clock: 10 min');
+  await clockTo('Clock: off');
   await press('menuButtons', '2 Player');
   for (const [from, to] of [['f2', 'f3'], ['e7', 'e5'], ['g2', 'g4'], ['d8', 'h4']]) await move(from, to);
   s = await state();
@@ -421,7 +472,7 @@ async function main() {
     && carried.result === '0-1', JSON.stringify(carried));
   await tab.close();
   await key('q');
-  await press('menuButtons', 'Clock: 5 min'); await press('menuButtons', 'Clock: 10 min');
+  await clockTo('Clock: off');
 
   // --- Sound switch ---
   await press('menuButtons', 'Sound: on');

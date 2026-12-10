@@ -284,8 +284,9 @@ const ChessModel = (function () {
       return Number.isNaN(white) || Number.isNaN(black) ? null : [white, black];
     }
     get timeControl() {
-      const seconds = parseInt(this.headers.TimeControl, 10);
-      return Number.isNaN(seconds) ? null : seconds;
+      // '300' or '300+3' -> [seconds per side, seconds added per move]; null if there was no clock
+      const [base, increment] = String(this.headers.TimeControl || '').split('+').map((n) => parseInt(n, 10));
+      return Number.isNaN(base) ? null : [base, Number.isNaN(increment) || increment === undefined ? 0 : increment];
     }
     describe() {
       const full = (this.moves + 1) >> 1;
@@ -317,7 +318,7 @@ const ChessModel = (function () {
     // The game as the PGN text of a save, with the headers described above
     pgn(game, result, white, black, mode, playerWhite, timeControl, clocks, level) {
       const extra = { Mode: MODES[mode] || '2 Player', Player: playerWhite ? 'White' : 'Black',
-                      TimeControl: timeControl ? String(timeControl) : '-' };
+                      TimeControl: !timeControl ? '-' : timeControl[1] ? `${timeControl[0]}+${timeControl[1]}` : String(timeControl[0]) };
       if (mode && level) { extra.AILevel = String(level); extra.AILevels = '6'; }
       if (clocks && clocks[0] !== null) {
         extra.WhiteClock = clocks[0].toFixed(1);

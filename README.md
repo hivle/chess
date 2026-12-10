@@ -81,7 +81,7 @@ The app appears in `dist/`, with the engine inside it. `Chess --selftest` checks
 The AI plays a demo game against itself in the background. The game modes are in the lower right; the settings in the lower left:
 - **AI level dial** — the computer's strength, in six levels from about 800 Elo (beginner) to about 1950 (the engine at full strength). The dial shows the level's rating. Click or drag around it, or use the mouse wheel or **← / →**.
 - **Play as White / Black** — click to switch sides. As Black, the AI plays White and moves first.
-- **Clock: off / 5 min / 10 min** — click to change the time per side.
+- **Clock** — click to step through: off, 5 min, 10 min, and three with an increment: 3 min +2, 5 min +3, 10 min +5. The second number is seconds added to your clock after each move you make.
 - **Flip board: off / on** — in a 2 Player game, turn the board after every move so whoever is to move sits at the bottom. Press **F** during a game to switch it.
 - **Sound: on / off** — the sound effects: a knock for a move, and different sounds for a capture, castling, check, promotion and the end of the game. Press **M** at any time to switch them.
 - **Play AI** — start a game against the computer at the dial's level. **2 Player** — two people at one screen.
