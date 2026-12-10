@@ -16,7 +16,18 @@ elif sys.platform == 'darwin':
     SAVE_DIR = os.path.join(os.path.expanduser('~'), 'Documents')
 else:
     SAVE_DIR = os.path.dirname(sys.executable)
-CLOCK_CHOICES = [None, 5 * 60, 10 * 60]  # seconds per side; None = no clock
+# The clocks the menu offers, in the order a click steps through them:
+# (seconds per side, seconds added to your clock after each of your moves).
+# None = no clock.
+CLOCK_CHOICES = [None, (5 * 60, 0), (10 * 60, 0), (3 * 60, 2), (5 * 60, 3), (10 * 60, 5)]
+
+
+def clock_label(choice) -> str:
+    """'Clock: off', 'Clock: 5 min', 'Clock: 5 min +3' (3 seconds a move)."""
+    if not choice:
+        return "Clock: off"
+    base, increment = choice
+    return f"Clock: {base // 60} min" + (f" +{increment}" if increment else "")
 
 
 def load_images(path_to_directory):

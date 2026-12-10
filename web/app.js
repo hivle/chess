@@ -15,7 +15,12 @@ const LEVELS = CONFIG.levels || { 3: { name: 'Improver', elo: 1400, tier: 2, lim
 const MIN_LEVEL = 1, MAX_LEVEL = Math.max(...Object.keys(LEVELS).map(Number));
 const DEFAULT_LEVEL = CONFIG.defaultLevel || 3;
 const LEVEL_FOR_DEPTH = CONFIG.levelForDepth || { 1: 2, 2: 4, 3: 6 };
-const CLOCK_CHOICES = [null, 5 * 60, 10 * 60];   // seconds per side; null = no clock
+// The clocks the menu offers, in the order a click steps through them:
+// [seconds per side, seconds added to your clock after each of your moves]; null = no clock
+const CLOCK_CHOICES = [null, [5 * 60, 0], [10 * 60, 0], [3 * 60, 2], [5 * 60, 3], [10 * 60, 5]];
+// 'Clock: off', 'Clock: 5 min', 'Clock: 5 min +3' (3 seconds a move)
+const clockLabel = (choice) => (!choice ? 'Clock: off'
+  : `Clock: ${Math.floor(choice[0] / 60)} min` + (choice[1] ? ` +${choice[1]}` : ''));
 
 const WHITE = [230, 196, 146], BLACK = [84, 54, 36];
 const BAR_COLOUR = [52, 34, 22], BAR_TEXT = [240, 225, 200], BAR_DIM = [150, 125, 100];
@@ -319,7 +324,7 @@ class App {
     this.cancelAI();
     this.clearSelection();
     this.gameEnded = false; this.gameOverText = null; this.forcedResult = null; this.checkedAt = null;
-    const limit = CLOCK_CHOICES[this.clockSetting];
+    const limit = this.clockLimit();
     this.timeLeft = { true: limit, false: limit };
     this.clockAt = { 0: Object.assign({}, this.timeLeft) };
     this.lastMoves = 0;
@@ -359,7 +364,7 @@ class App {
       this.timeLeft = Object.assign({}, saved);
     } else if (this.timeLeft.true !== null) {
       // Before the point a saved game was loaded: times unknown, so start fresh
-      const limit = CLOCK_CHOICES[this.clockSetting];
+      const limit = this.clockLimit();
       this.timeLeft = { true: limit, false: limit };
     }
     this.cancelAI();
@@ -400,9 +405,27 @@ class App {
     else this.toast('The AI declines the draw');
   }
 
+  // Seconds each side starts with on the chosen clock; null = no clock
+  clockLimit() {
+    const choice = CLOCK_CHOICES[this.clockSetting];
+    return choice ? choice[0] : null;
+  }
+
+  // Seconds added to a player's clock after each move they make
+  clockIncrement() {
+    const choice = CLOCK_CHOICES[this.clockSetting];
+    return choice ? choice[1] : 0;
+  }
+
   tickClock(dtMs) {
     const moves = this.new.moveLog.length;
-    if (moves > this.lastMoves) this.clockAt[moves] = Object.assign({}, this.timeLeft);   // a move was just played
+    if (moves > this.lastMoves) {   // a move was just played
+      const increment = this.clockIncrement();
+      if (increment && this.timeLeft.true !== null && !this.gameEnded) {
+        for (let ply = this.lastMoves + 1; ply <= moves; ply++) this.timeLeft[ply % 2 === 1] += increment;   // odd half-moves are White's
+      }
+      this.clockAt[moves] = Object.assign({}, this.timeLeft);   // remember both clocks, for undo
+    }
     this.lastMoves = moves;
     const turn = this.whiteTurn;
     if (this.gameEnded || this.timeLeft[turn] === null) return;

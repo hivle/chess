@@ -17,7 +17,7 @@ class SavesMixin:
         without mate, the players, the AI's level, the clocks."""
         white, black = self._playerNames()
         clocks = (self.timeLeft[True], self.timeLeft[False])
-        limit = CLOCK_CHOICES[self.clockSetting] if clocks[0] is not None else None
+        limit = CLOCK_CHOICES[self.clockSetting] if clocks[0] is not None else None   # (seconds, increment)
         return dict(result=self.forcedResult, white=white, black=black, mode=self.ai_depth,
                     playerWhite=self.side, timeControl=limit, clocks=clocks, level=self.ai_level)
 

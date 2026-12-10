@@ -114,20 +114,24 @@ Object.assign(App.prototype, {
     }
 
     // Settings, lower left: small switches you click to change
-    const clock = CLOCK_CHOICES[this.clockSetting];
-    const settings = [[this.side ? 'Play as White' : 'Play as Black', 'side'],
-                      [clock ? `Clock: ${fl(clock / 60)} min` : 'Clock: off', 'clock'],
-                      [this.flip ? 'Flip board: on' : 'Flip board: off', 'flip'],
-                      [this.sounds.enabled ? 'Sound: on' : 'Sound: off', 'sound']];
+    // [what it says now, what a click does, everything it can say]
+    const settings = [[this.side ? 'Play as White' : 'Play as Black', 'side', ['Play as White', 'Play as Black']],
+                      [clockLabel(CLOCK_CHOICES[this.clockSetting]), 'clock', CLOCK_CHOICES.map(clockLabel)],
+                      [this.flip ? 'Flip board: on' : 'Flip board: off', 'flip', ['Flip board: on', 'Flip board: off']],
+                      [this.sounds.enabled ? 'Sound: on' : 'Sound: off', 'sound', ['Sound: on', 'Sound: off']]];
     y = this.height - margin;
     const mainButtons = Object.values(this.menuButtons);
-    for (const [label, action] of settings.slice().reverse()) {
+    for (const [label, action, wordings] of settings.slice().reverse()) {
       const text = this.renderText(label, [245, 235, 220]);
       const pad = fl(text.height / 2);
       const rect = new Rect(margin, y - text.height - pad * 2, text.width + pad * 2, text.height + pad);
       // A wide game-mode button (e.g. "Saved Games") can reach this far left:
-      // move the switch up until it's clear of it
-      while (rect.y > 0 && mainButtons.some((button) => rect.inflated(pad * 2, 0).collides(button))) rect.y -= 4;
+      // move the switch up until it's clear of it. Room is kept for the
+      // switch's widest wording, so clicking it never makes the others jump.
+      const widest = Math.max(...wordings.map((w) => this.renderText(w, [245, 235, 220]).width));
+      const room = new Rect(rect.x, rect.y, widest + pad * 2, rect.h);
+      while (room.y > 0 && mainButtons.some((button) => room.inflated(pad * 2, 0).collides(button))) room.y -= 4;
+      rect.y = room.y;
       const hover = rect.contains(this.mouse.x, this.mouse.y);
       this.paint.rect(hover ? [255, 205, 80, 70] : [0, 0, 0, 110], rect.x, rect.y, rect.w, rect.h, fl(rect.h / 2));
       this.paint.blit(text, rect.x + pad, rect.y + fl(pad / 2));
@@ -211,7 +215,7 @@ Object.assign(App.prototype, {
   saveDetails() {
     const [white, black] = this.playerNames();
     const clocks = [this.timeLeft.true, this.timeLeft.false];
-    const limit = clocks[0] !== null ? CLOCK_CHOICES[this.clockSetting] : null;
+    const limit = clocks[0] !== null ? CLOCK_CHOICES[this.clockSetting] : null;   // [seconds, increment]
     return [this.forcedResult, white, black, this.aiDepth, this.side, limit, clocks, this.aiLevel];
   },
 
@@ -251,7 +255,9 @@ Object.assign(App.prototype, {
     this.aiDepth = info.mode;
     this.side = info.playerWhite;
     if (info.level) this.setLevel(info.level);
-    if (CLOCK_CHOICES.includes(info.timeControl)) this.clockSetting = CLOCK_CHOICES.indexOf(info.timeControl);
+    const control = info.timeControl;   // [seconds, increment] or null
+    const choice = CLOCK_CHOICES.findIndex((c) => (c === null ? control === null : control !== null && c[0] === control[0] && c[1] === control[1]));
+    if (choice >= 0) this.clockSetting = choice;
     this.newGame();
     this.setGame(loaded);
     const clocks = info.clocks;

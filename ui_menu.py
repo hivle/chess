@@ -7,7 +7,7 @@ from pygame.locals import SRCALPHA
 
 import ai
 from game import Board
-from ui_common import CLOCK_CHOICES
+from ui_common import CLOCK_CHOICES, clock_label
 
 
 class MenuMixin:
@@ -122,22 +122,26 @@ class MenuMixin:
             y += gap
 
         # Settings, lower left: small switches you click to change
-        clock = CLOCK_CHOICES[self.clockSetting]
-        settings = [("Play as White" if self.side else "Play as Black", 'side'),
-                    (f"Clock: {clock // 60} min" if clock else "Clock: off", 'clock'),
-                    ("Flip board: on" if self.flip else "Flip board: off", 'flip'),
-                    ("Sound: on" if self.sounds.enabled else "Sound: off", 'sound')]
+        # (what it says now, what a click does, everything it can say)
+        settings = [("Play as White" if self.side else "Play as Black", 'side', ("Play as White", "Play as Black")),
+                    (clock_label(CLOCK_CHOICES[self.clockSetting]), 'clock', [clock_label(c) for c in CLOCK_CHOICES]),
+                    ("Flip board: on" if self.flip else "Flip board: off", 'flip', ("Flip board: on", "Flip board: off")),
+                    ("Sound: on" if self.sounds.enabled else "Sound: off", 'sound', ("Sound: on", "Sound: off"))]
         y = self.height - margin
         mainButtons = list(self.menuButtons.values())
-        for label, action in reversed(settings):
+        for label, action, wordings in reversed(settings):
             text = self._renderText(label, (245, 235, 220))
             pad = text.get_height() // 2
             rect = Rect(margin, y - text.get_height() - pad * 2, text.get_width() + pad * 2,
                         text.get_height() + pad)
             # A wide game-mode button (e.g. "Saved Games") can reach this far left:
-            # move the switch up until it's clear of it
-            while rect.y > 0 and rect.inflate(pad * 2, 0).collidelist(mainButtons) != -1:
-                rect.y -= 4
+            # move the switch up until it's clear of it. Room is kept for the
+            # switch's widest wording, so clicking it never makes the others jump.
+            widest = max(self._renderText(w, (245, 235, 220)).get_width() for w in wordings)
+            room = Rect(rect.x, rect.y, widest + pad * 2, rect.height)
+            while room.y > 0 and room.inflate(pad * 2, 0).collidelist(mainButtons) != -1:
+                room.y -= 4
+            rect.y = room.y
             hover = rect.collidepoint(mx, my)
             pill = Surface(rect.size, SRCALPHA)
             draw.rect(pill, (255, 205, 80, 70) if hover else (0, 0, 0, 110), pill.get_rect(),

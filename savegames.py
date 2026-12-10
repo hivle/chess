@@ -8,7 +8,8 @@ headers let this game resume exactly where it left off:
   AILevels      how many levels the dial had when the game was saved (6;
                 a save without it is from the ten-level dial)
   Player        the colour the human played against the AI ("White"/"Black")
-  TimeControl   seconds per side, or "-" for no clock (standard PGN tag)
+  TimeControl   seconds per side, "+" seconds added per move if any, or "-"
+                for no clock: "300", "300+3" (standard PGN tag)
   WhiteClock / BlackClock   seconds left on each clock
 """
 import datetime
@@ -65,7 +66,8 @@ class SaveInfo:
     @property
     def timeControl(self):
         try:
-            return int(self.headers["TimeControl"])
+            base, _, increment = self.headers["TimeControl"].partition('+')
+            return int(base), int(increment or 0)
         except (KeyError, ValueError):
             return None
 
@@ -140,12 +142,20 @@ def list_saves(base: str) -> list[SaveInfo]:
     return sorted(saves, key=lambda s: s.saved, reverse=True)
 
 
+def _timeControlText(timeControl) -> str:
+    """(seconds, increment), or just seconds, as PGN writes it: '300', '300+3', '-'."""
+    if not timeControl:
+        return "-"
+    base, increment = timeControl if isinstance(timeControl, tuple) else (timeControl, 0)
+    return f"{base}+{increment}" if increment else str(base)
+
+
 def game_pgn(board: Board, result: str | None = None,
              white: str = "White", black: str = "Black", mode: int = 0, playerWhite: bool = True,
-             timeControl: int | None = None, clocks=None, level: int | None = None) -> str:
+             timeControl=None, clocks=None, level: int | None = None) -> str:
     """The game as the PGN text of a save, with the headers described above."""
     extra = {"Mode": MODES.get(mode, "2 Player"), "Player": "White" if playerWhite else "Black",
-             "TimeControl": str(timeControl) if timeControl else "-"}
+             "TimeControl": _timeControlText(timeControl)}
     if mode and level:
         extra["AILevel"], extra["AILevels"] = str(level), "6"
     if clocks and clocks[0] is not None:

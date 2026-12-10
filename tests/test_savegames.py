@@ -18,7 +18,7 @@ def test_save_list_load(tmp_path):
     assert [s.path for s in saves] == [path]
     info = saves[0]
     assert (info.white, info.black, info.moves, info.result) == ("Player", "Computer (Easy)", 2, "*")
-    assert info.mode == 1 and info.playerWhite and info.timeControl == 600
+    assert info.mode == 1 and info.playerWhite and info.timeControl == (600, 0)
     assert info.clocks == (590.0, 595.5)
     board, _ = sg.load_game(path)
     assert board.moveText() == '1. e4 e5'
@@ -75,3 +75,13 @@ def test_describe_and_result_text(tmp_path):
     sg.save_game(str(tmp_path), play('f2f3', 'e7e5', 'g2g4', 'd8h4'))
     info = sg.list_saves(str(tmp_path))[0]
     assert info.describe() == 'White vs Black, 2 moves' and info.resultText() == 'Black won'
+
+
+def test_time_control_with_an_increment(tmp_path):
+    path = sg.save_game(str(tmp_path), play('e2e4'), timeControl=(300, 3), clocks=(302.0, 300.0))
+    with open(path) as f:
+        assert '[TimeControl "300+3"]' in f.read()   # how PGN writes "5 minutes plus 3 seconds a move"
+    assert sg.read_info(path).timeControl == (300, 3)
+    # no increment, and no clock, are written as before
+    assert '[TimeControl "600"]' in sg.game_pgn(play('e2e4'), timeControl=(600, 0))
+    assert '[TimeControl "-"]' in sg.game_pgn(play('e2e4'))
