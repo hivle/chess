@@ -106,6 +106,7 @@ Like chess.com's Game Review: after a game ends, click **Review** (or pick a gam
 - Step through the game with **← / →**, jump with **Home / End**, or press **Space** to play it back automatically.
 - Each move gets a coloured badge; when you didn't play the best move, a green arrow shows what the AI would have played.
 - The strip along the top of the bottom bar shows who's winning.
+- **Save** (or **S**) saves the whole game to Saved Games, wherever you have stepped to. A game you saved while playing is brought up to date rather than saved twice, and a game opened from Saved Games is already there.
 
 The analysis runs in the background and takes a second or two, so you can start stepping through straight away. It looks 5 half-moves ahead for every move, so it reliably catches blunders and missed tactics, but it isn't a grandmaster. In the terminal version, type `review`.
 

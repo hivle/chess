@@ -303,7 +303,7 @@ Object.assign(App.prototype, {
     this.browsing = false;
     const moves = loaded.moveLog.map((m) => [m.start, m.end, m.promotion]);
     loaded.free();
-    this.startReview(moves, result);
+    this.startReview(moves, result, { savedAs: info.path, fromSaves: true });
   },
 
   // Delete the selected save - the first press asks for confirmation
@@ -429,11 +429,14 @@ Object.assign(App.prototype, {
   // Review the game that just ended
   reviewCurrent() {
     const moves = this.new.moveLog.map((m) => [m.start, m.end, m.promotion]);
-    this.startReview(moves, this.forcedResult || this.new.result());
+    this.startReview(moves, this.forcedResult || this.new.result(),
+      { savedAs: this.saveFile, details: this.saveDetails() });
   },
 
-  // Show a game move by move, grading every move in the background
-  startReview(moves, result = '*') {
+  // Show a game move by move, grading every move in the background.
+  // save: {savedAs: the saved game it is in, details: who played and how (see
+  // saveDetails), fromSaves: opened from Saved Games}
+  startReview(moves, result = '*', save = {}) {
     this.cancelAI();
     this.clearSelection();
     const board = new Game();
@@ -447,6 +450,9 @@ Object.assign(App.prototype, {
     this.reviewMoves = moves;
     this.reviewResults = [];
     this.reviewResultText = result;
+    this.reviewSaveFile = save.savedAs || null;
+    this.reviewSaveDetails = save.details || null;
+    this.reviewFromSaves = !!save.fromSaves;
     this.reviewPlaying = false;
     this.reviewTimer = 0;
     const token = ++this.reviewToken;
@@ -459,6 +465,31 @@ Object.assign(App.prototype, {
           : null,
       }));
     ChessModel.reviewMoves(moves, ask, (review) => this.reviewResults.push(review), () => token !== this.reviewToken);
+  },
+
+  // Save the game under review - the whole game, wherever it is stepped to. A
+  // game opened from Saved Games is already there; a game reviewed after it
+  // ended is saved (or its earlier save brought up to date).
+  saveReview() {
+    if (this.reviewFromSaves && this.reviewSaveFile && ChessModel.saves.exists(this.reviewSaveFile)) {
+      this.toast('This game is already in Saved Games');
+      return;
+    }
+    const board = new Game();
+    try {
+      for (const [start, end, promotion] of this.reviewMoves) board.move(start, end, promotion);
+      const details = (this.reviewSaveDetails || [null, 'White', 'Black', 0, true, null, [null, null], null]).slice();
+      if (['1-0', '0-1', '1/2-1/2'].includes(this.reviewResultText) && board.result() === '*') {
+        details[0] = this.reviewResultText;   // resigned, out of time or agreed
+      }
+      this.reviewSaveFile = ChessModel.saves.save(board, this.reviewSaveFile, details);
+      this.saveFile = this.reviewSaveFile;
+      this.toast('Game saved');
+    } catch (error) {
+      this.toast("Couldn't save in this browser");
+    } finally {
+      board.free();
+    }
   },
 
   stopReview() {
@@ -609,7 +640,7 @@ Object.assign(App.prototype, {
     }
   },
 
-  // Move and grade on the left, playback controls and Exit on the right
+  // Move and grade on the left; Save, playback controls and Exit on the right
   reviewBar() {
     const y = this.oy + this.size;
     this.paint.rect(BAR_COLOUR, 0, y, this.width, this.bar);
@@ -644,7 +675,18 @@ Object.assign(App.prototype, {
                       [this.reviewPlaying ? 'pause' : 'play', () => this.reviewTogglePlay()],
                       ['forward', () => this.reviewStep(1)], ['end', () => this.reviewJump(true)]];
     x -= pad + controls.length * (size + 4);
-    const controlsLeft = x;
+    // Save, left of the controls
+    const saveText = this.small.render('Save', BAR_TEXT);
+    const saveRect = new Rect(x - fl(pad / 2) - (saveText.width + pad), y + stripH + 3, saveText.width + pad, this.bar - stripH - 6);
+    this.reviewButtons.Save = saveRect;
+    hover = saveRect.contains(mx, my);
+    this.paint.rect(hover ? [95, 66, 45] : [72, 48, 32], saveRect.x, saveRect.y, saveRect.w, saveRect.h, 4);
+    this.paint.blit(saveText, saveRect.x + fl(pad / 2), midY - fl(saveText.height / 2));
+    if (hover && this.click) {
+      this.click = false;
+      this.saveReview();
+    }
+    const controlsLeft = saveRect.x;
     for (const [kind, action] of controls) {
       rect = new Rect(x, midY - fl(size / 2), size, size);
       this.reviewButtons[kind] = rect;
@@ -729,7 +771,8 @@ Object.assign(App.prototype, {
     // Buttons: the things the keyboard does on a computer
     const side = this.side;
     const buttons = this.reviewing
-      ? [['Sound', () => this.toggleSound(), false], ['Menu', () => this.goToMenu(), false]]
+      ? [['Save', () => this.saveReview(), false], ['Sound', () => this.toggleSound(), false],
+         ['Menu', () => this.goToMenu(), false]]
       : [['Undo', () => this.undo(side), !this.new.moveLog.length],
          ['Redo', () => this.redo(side), !this.new.redoStack.length],
          ['Flip', () => this.toggleFlip(), this.aiDepth !== 0],
@@ -851,7 +894,8 @@ Object.assign(App.prototype, {
     const state = { v: 1, screen, saves: this.browsing, side: this.side, level: this.aiLevel,
                     clock: this.clockSetting, flip: this.flip, sound: this.sounds.enabled };
     if (screen === 'review') {
-      state.review = { moves: this.reviewMoves, at: this.reviewIndex, result: this.reviewResultText };
+      state.review = { moves: this.reviewMoves, at: this.reviewIndex, result: this.reviewResultText,
+                       save: { savedAs: this.reviewSaveFile, details: this.reviewSaveDetails, fromSaves: this.reviewFromSaves } };
     } else if (screen === 'game') {
       const clockAt = {};
       for (const [moves, t] of Object.entries(this.clockAt)) if (t.true !== null) clockAt[moves] = [t.true, t.false];
@@ -875,7 +919,7 @@ Object.assign(App.prototype, {
     this.setLevel(Number(state.level) || DEFAULT_LEVEL);
     this.clockSetting = ((Number(state.clock) || 0) % CLOCK_CHOICES.length + CLOCK_CHOICES.length) % CLOCK_CHOICES.length;
     if (state.screen === 'review') {
-      this.startReview(state.review.moves.map((move) => [move[0], move[1], move[2]]), state.review.result);
+      this.startReview(state.review.moves.map((move) => [move[0], move[1], move[2]]), state.review.result, state.review.save || {});
       this.reviewStep(Number(state.review.at) || 0);
     } else if (state.screen === 'game') {
       const saved = state.game;

@@ -412,11 +412,28 @@ async function main() {
   s = await state();
   check('nothing can be dragged in a review', s.reviewing && s.dragFrom === '' && !s.dragging
     && (await app(() => window.chessApp.reviewIndex)) === 6);
+  // Saving from the review: the whole game, wherever it is stepped to, once
+  const savedBefore = await app(() => ChessModel.saves.list().length);
+  await press('reviewButtons', 'Save');
+  let saved = await app(() => ChessModel.saves.list().map((x) => `${x.moves} ${x.result}`));
+  check('Save in a review saves the whole game', (await state()).toast === 'Game saved'
+    && saved.length === savedBefore + 1 && saved[0] === '7 1-0' && (await app(() => window.chessApp.reviewIndex)) === 6,
+    JSON.stringify(saved));
+  await key('s');
+  check('saving again updates the same save', (await app(() => ChessModel.saves.list().length)) === savedBefore + 1);
   await key('Home'); await key(' ');
   await wait(1300);
   check('Space plays the game back', (await app(() => window.chessApp.reviewIndex)) >= 1);
   await press('reviewButtons', 'Exit');
   check('Exit returns to the title screen', (await state()).menu);
+  await press('menuButtons', 'Saved Games');
+  await press('saveButtons', 'Review');
+  await wait(100);
+  await key('s');
+  check('a game reviewed from Saved Games is not saved twice', (await state()).toast === 'This game is already in Saved Games'
+    && (await app(() => ChessModel.saves.list().length)) === savedBefore + 1);
+  await app(() => { const first = ChessModel.saves.list()[0]; ChessModel.saves.remove(first.path); });
+  await press('reviewButtons', 'Exit');
 
   // --- Carrying on in a new tab (the site's "open in a new tab" button) ---
   await press('menuButtons', 'Clock: off');
