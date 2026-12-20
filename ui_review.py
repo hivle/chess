@@ -1,11 +1,13 @@
 """The Game Review screen: stepping through a finished game with every move
 graded. Mixed into play.play. The grading itself is in review.py."""
 import math
+import os
 import threading
 
 from pygame import draw, mouse, Rect, Surface
 from pygame.locals import SRCALPHA
 
+import savegames as sg
 from game import Board
 from review import (review_moves, accuracy, summary, eval_text,
                     win_percent, COLOURS, LABELS)
@@ -15,10 +17,13 @@ class ReviewMixin:
     def reviewCurrent(self):
         """Review the game that just ended."""
         moves = [(s, e, p) for s, e, _, p in self.new.moveLog]
-        self.startReview(moves, self.forcedResult or self.new.result())
+        self.startReview(moves, self.forcedResult or self.new.result(),
+                         savedAs=self.saveFile, details=self.saveDetails())
 
-    def startReview(self, moves, result='*'):
-        """Show a game move by move, grading every move in the background."""
+    def startReview(self, moves, result='*', savedAs=None, details=None, fromSaves=False):
+        """Show a game move by move, grading every move in the background.
+        savedAs: the saved game it is in, if any; details: who played and how,
+        for saving it (see saveDetails); fromSaves: opened from Saved Games."""
         self.cancelAI()
         self._clearSelection()
         board = Board()
@@ -33,6 +38,7 @@ class ReviewMixin:
         self.reviewMoves = moves
         self.reviewResults = []
         self.reviewResultText = result
+        self.reviewSaveFile, self.reviewSaveDetails, self.reviewFromSaves = savedAs, details, fromSaves
         self.reviewPlaying = False
         self.reviewTimer = 0
         self.reviewToken += 1
@@ -45,6 +51,26 @@ class ReviewMixin:
         threading.Thread(target=review_moves, args=(moves,),
                          kwargs={'on_progress': keep, 'should_stop': lambda: token != self.reviewToken},
                          daemon=True).start()
+
+    def saveReview(self):
+        """Save the game under review - the whole game, wherever it is stepped
+        to. A game opened from Saved Games is already there; a game reviewed
+        after it ended is saved (or its earlier save brought up to date)."""
+        if self.reviewFromSaves and self.reviewSaveFile and os.path.isfile(self.reviewSaveFile):
+            self.toast("This game is already in Saved Games")
+            return
+        board = Board()
+        for s, e, p in self.reviewMoves:
+            board.move(s, e, False, p)
+        details = dict(self.reviewSaveDetails or {'white': "White", 'black': "Black"})
+        if self.reviewResultText in ('1-0', '0-1', '1/2-1/2') and board.result() == '*':
+            details['result'] = self.reviewResultText  # resigned, out of time or agreed
+        try:
+            self.reviewSaveFile = sg.save_game(self.saveDir, board, self.reviewSaveFile, **details)
+            self.saveFile = self.reviewSaveFile
+            self.toast("Game saved")
+        except OSError as e:
+            self.toast(f"Couldn't save: {e.strerror}")
 
     def stopReview(self):
         if self.reviewing:
@@ -193,7 +219,7 @@ class ReviewMixin:
             y += lh
 
     def reviewBar(self):
-        """Move and grade on the left, playback controls and Exit on the right."""
+        """Move and grade on the left; Save, playback controls and Exit on the right."""
         y = self.oy + self.size
         draw.rect(self.screen, self.barColour, (0, y, self.width, self.bar))
         pad = self.bar // 3
@@ -225,7 +251,18 @@ class ReviewMixin:
                     ('pause' if self.reviewPlaying else 'play', self.reviewTogglePlay),
                     ('forward', lambda: self.reviewStep(1)), ('end', lambda: self.reviewJump(True))]
         x -= pad + len(controls) * (size + 4)
-        controlsLeft = x
+        # Save, left of the controls
+        surf = self.small.render("Save", False, self.barText)
+        w = surf.get_width() + pad
+        rect = Rect(x - pad // 2 - w, y + stripH + 3, w, self.bar - stripH - 6)
+        self.reviewButtons = {'Save': rect}
+        hover = rect.collidepoint(mx, my)
+        draw.rect(self.screen, (95, 66, 45) if hover else (72, 48, 32), rect, border_radius=4)
+        self.screen.blit(surf, (rect.x + pad // 2, midY - surf.get_height() // 2))
+        if hover and self.click:
+            self.click = False
+            self.saveReview()
+        controlsLeft = rect.x
         for kind, action in controls:
             rect = Rect(x, midY - size // 2, size, size)
             hover = rect.collidepoint(mx, my)

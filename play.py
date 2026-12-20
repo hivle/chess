@@ -782,6 +782,8 @@ class play(MenuMixin, SavesMixin, ReviewMixin):
                     self.reviewJump(True)
                 elif e.key == K_SPACE:
                     self.reviewTogglePlay()
+                elif e.key == K_s:
+                    self.saveReview()
             elif e.type == KEYDOWN and not self.m:
                 if e.key == K_LEFT:
                     self.undo(side)

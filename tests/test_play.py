@@ -866,3 +866,69 @@ def test_menu_stays_still_when_a_switch_changes(g):
         for clock in range(6):
             g.clockSetting = clock
             assert tops() == before, (size, clock)
+
+
+# ── Saving from Game Review ───────────────────────────────────────────
+
+def _finish_two_player_game(g, moves):
+    g.ai_depth = 0; g.newGame(); g.m = False
+    for m in moves:
+        assert g.new.move(m[:2], m[2:4])
+    frames(g)
+
+
+def test_save_during_review_saves_the_whole_game(g):
+    from pygame import event, KEYDOWN, K_s, K_LEFT
+    import savegames as sg
+    _finish_two_player_game(g, ['f2f3', 'e7e5', 'g2g4', 'd8h4'])
+    assert g.gameEnded
+    g.reviewCurrent(); frames(g)
+    g.reviewStep(2)                                    # stepped to move 2 of 4
+    click(g, *g.reviewButtons['Save'].center)
+    assert g.toastText == "Game saved"
+    saves = sg.list_saves(g.saveDir)
+    assert len(saves) == 1 and saves[0].moves == 4 and saves[0].result == '0-1'
+    board, _ = sg.load_game(saves[0].path)
+    assert board.moveText() == '1. f3 e5 2. g4 Qh4#'   # all of it, not just what is on screen
+    assert g.reviewIndex == 2 and g.reviewing            # the review carries on where it was
+    # S saves again into the same file
+    event.post(event.Event(KEYDOWN, key=K_LEFT)); event.post(event.Event(KEYDOWN, key=K_s)); frames(g)
+    assert len(sg.list_saves(g.saveDir)) == 1
+
+
+def test_review_save_keeps_a_resignation_and_the_players(g):
+    import savegames as sg
+    g.ai_depth = 3; g.side = True
+    g.newGame(); g.m = False
+    g.new.move('e2', 'e4')
+    g.resign(); g.resign()
+    assert g.gameEnded and g.forcedResult == '0-1'
+    g.reviewCurrent(); frames(g)
+    g.saveReview()
+    info = sg.list_saves(g.saveDir)[0]
+    assert info.result == '0-1' and info.white == 'Player' and info.black.startswith('Computer')
+    assert info.level == g.ai_level
+
+
+def test_review_save_updates_a_game_saved_while_playing(g):
+    import savegames as sg
+    g.ai_depth = 0; g.newGame(); g.m = False
+    g.new.move('e2', 'e4')
+    g.save()                                            # saved after one move
+    for m in ['e7e5', 'g1f3']:
+        g.new.move(m[:2], m[2:])
+    g.reviewCurrent(); frames(g)
+    g.saveReview()
+    saves = sg.list_saves(g.saveDir)
+    assert len(saves) == 1 and saves[0].moves == 3      # the same save, now with all three moves
+
+
+def test_review_from_saved_games_is_not_saved_twice(g):
+    import savegames as sg
+    _finish_two_player_game(g, ['e2e4', 'e7e5'])
+    g.save()
+    g.openSaves(); frames(g)
+    click(g, *g.saveButtons['Review'].center)
+    assert g.reviewing
+    g.saveReview()
+    assert g.toastText == "This game is already in Saved Games" and len(sg.list_saves(g.saveDir)) == 1

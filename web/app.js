@@ -932,6 +932,7 @@ class App {
         else if (e.key === 'Home' || e.key === 'ArrowUp') this.reviewJump(false);
         else if (e.key === 'End' || e.key === 'ArrowDown') this.reviewJump(true);
         else if (e.key === ' ') this.reviewTogglePlay();
+        else if (e.key === 's') this.saveReview();
       } else if (e.type === 'key' && !this.m) {
         if (e.key === 'ArrowLeft') this.undo(side);
         else if (e.key === 'ArrowRight') this.redo(side);

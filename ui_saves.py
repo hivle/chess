@@ -107,7 +107,7 @@ class SavesMixin:
         if result == '*' and loaded.loadedResult:
             result = loaded.loadedResult
         self.browsing = False
-        self.startReview([(s, e, p) for s, e, _, p in loaded.moveLog], result)
+        self.startReview([(s, e, p) for s, e, _, p in loaded.moveLog], result, savedAs=info.path, fromSaves=True)
 
     def deleteSave(self, info=None):
         """Delete the selected save - the first press asks for confirmation."""
