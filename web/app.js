@@ -32,6 +32,16 @@ const levelElo = (level) => LEVELS[Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, level
 const levelLimits = (level) => Object.assign({}, LEVELS[Math.max(MIN_LEVEL, Math.min(MAX_LEVEL, level))].limits);
 const randomSeed = () => Math.floor(Math.random() * 4294967296);
 
+// The site (henrywu.app) can show the game in a frame, beside its commentary
+// on how you're playing: tellSite() tells it what happens on the board.
+const GAME_ID = 'chess';
+
+// Tells the page around the game (the site's game player), if any, what happens: for its commentary.
+function tellSite(event, detail) {
+  if (window.parent === window) return;            // (played in a tab of its own: no one to tell)
+  try { window.parent.postMessage({ type: 'game-event', game: GAME_ID, event: event, detail: detail || {} }, location.origin); } catch (e) {}
+}
+
 function formatTime(seconds) {
   seconds = Math.max(0, fl(seconds + 0.999));   // round up: show 0:00 only when it's really out
   return `${fl(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -804,6 +814,90 @@ class App {
     }
   }
 
+  // ── Telling the site ──────────────────────────────────────────────────
+
+  // 'You' and 'The AI' against the computer; 'White' and 'Black' between two players
+  sideName(white) {
+    if (this.aiDepth === 0) return white ? 'White' : 'Black';
+    return white === this.side ? 'You' : 'The AI';
+  }
+
+  // The game in a few words, for advice: the position (FEN), whose move it
+  // is, who plays what and the latest moves
+  siteState() {
+    const log = this.new.moveLog, from = Math.max(0, log.length - 8);
+    const recent = log.slice(from).map((move, i) => {
+      const ply = from + i;   // even half-moves are White's
+      return (ply % 2 === 0 ? `${ply / 2 + 1}. ` : i === 0 ? `${(ply + 1) / 2}... ` : '') + move.san;
+    }).join(' ');
+    const level = LEVELS[this.aiLevel];
+    const who = this.aiDepth === 0 ? 'Two players on one board'
+      : `You play ${this.side ? 'White' : 'Black'} against the AI (level ${this.aiLevel}, ${level.name}, about ${level.elo} Elo)`;
+    return `FEN ${this.new.fen()}. ${this.whiteTurn ? 'White' : 'Black'} to move. ${who}. Last moves: ${recent || 'none yet'}.`;
+  }
+
+  siteStart() {
+    const moves = this.new.moveLog.length, choice = CLOCK_CHOICES[this.clockSetting];
+    const clock = choice ? `${Math.floor(choice[0] / 60)} min${choice[1] ? ` +${choice[1]} s a move` : ''} clock` : 'no clock';
+    const level = LEVELS[this.aiLevel];
+    const detail = this.aiDepth === 0 ? { mode: 'two players', clock }
+      : { mode: 'ai', colour: this.side ? 'white' : 'black', level: this.aiLevel, levelName: level.name, elo: level.elo, clock };
+    detail.text = (moves ? `Carried on a game ${Math.ceil(moves / 2)} moves in` : 'New game')
+      + (this.aiDepth === 0 ? `, two players, ${clock}.`
+        : ` against the AI at level ${this.aiLevel} (${level.name}, about ${level.elo} Elo): you play ${this.side ? 'White' : 'Black'}, ${clock}.`);
+    detail.state = this.siteState();
+    return detail;
+  }
+
+  // 'You played Bxf7+ (a capture, check)'
+  describeMove(move, white) {
+    const san = move.san || '', notes = [];
+    if (san.startsWith('O-O')) notes.push(san.startsWith('O-O-O') ? 'castling long' : 'castling short');
+    if (san.includes('x')) notes.push('a capture');
+    if (san.includes('=')) notes.push(`promoting to a ${{ Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' }[move.promotion]}`);
+    if (san.endsWith('#')) notes.push('checkmate');
+    else if (san.endsWith('+')) notes.push('check');
+    return `${this.sideName(white)} played ${san}` + (notes.length ? ` (${notes.join(', ')})` : '');
+  }
+
+  siteOver() {
+    const result = this.forcedResult || this.new.result();
+    const [headline, how] = this.gameOverText || ['Game over', ''];
+    const outcome = result === '1-0' || result === '0-1' ? ((result === '1-0') === this.side ? 'win' : 'lose') : 'draw';
+    const moves = Math.ceil(this.new.moveLog.length / 2);
+    const text = headline + (!how ? '' : how.startsWith('by ') ? ` ${how}` : `, ${how}`) + ` after ${moves} moves`
+      + (this.aiDepth === 0 ? '.' : `: you ${{ win: 'won', lose: 'lost', draw: 'drew' }[outcome]}.`);
+    return { result: outcome, pgn: result, how, moves, text, state: this.siteState() };
+  }
+
+  // Each frame of a game: tell the site's game player (if the game is in one)
+  // that a game started, the moves played or taken back since it last heard
+  // (at most once a second: moves made meanwhile go together), and the end
+  tellSiteNews() {
+    if (window.parent === window) return;
+    const game = this.new, moves = game.moveLog.length, now = this.now();
+    let told = this.siteTold;
+    if (!told || told.game !== game) {
+      told = this.siteTold = { game, moves, at: 0, over: false };
+      tellSite('start', this.siteStart());
+    }
+    if (moves !== told.moves && (now - told.at >= 1000 || (this.gameEnded && !told.over))) {
+      let text;
+      if (moves > told.moves) {
+        text = game.moveLog.slice(told.moves).map((move, i) => this.describeMove(move, (told.moves + i) % 2 === 0))
+          .map((part, i) => (i ? part.replace(/^(The|You) /, (word) => word.toLowerCase()) : part)).join(', then ') + '.';
+      } else {
+        const n = told.moves - moves;
+        text = `${this.aiDepth === 0 ? 'Took' : 'You took'} back ${n === 1 ? 'a move' : `${n} moves`}.`;
+      }
+      tellSite('progress', { text, moves: game.moveLog.slice(Math.min(moves, told.moves)).map((m) => m.san), state: this.siteState() });
+      told.moves = moves;
+      told.at = now;
+    }
+    if (this.gameEnded && !told.over) tellSite('over', this.siteOver());
+    told.over = this.gameEnded;   // undo after the end carries the game on
+  }
+
   // ── Main loop ─────────────────────────────────────────────────────────
 
   handleEvents() {
@@ -901,6 +995,7 @@ class App {
       }
       this.moveSound();   // before the game-over check, so mate sounds like: move, then the end
       this.checkGameOver();
+      this.tellSiteNews();
       if (this.gameEnded) this.drawGameOver();
       this.statusBar();
       this.drawPanel();
